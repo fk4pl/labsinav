@@ -141,3 +141,23 @@ def create_first_instructor(full_name: str, username: str, password: str, passwo
         session.add(user)
         session.flush()
         return user
+
+
+# ---------------------------------------------------------------------------
+# Eğitmen şifre kurtarma (scripts/reset_instructor.py; sadece eğitmen bilgisayarında, ağdan değil)
+# ---------------------------------------------------------------------------
+
+def reset_instructor_password(username: str, password: str, password_again: str) -> None:
+    """Eğitmenin şifresini eskisini sormadan değiştirir. Kurala uymazsa PasswordChangeError."""
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise PasswordChangeError(f"Şifre en az {MIN_PASSWORD_LENGTH} karakter olmalı.")
+    if len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise PasswordChangeError(PASSWORD_TOO_LONG)
+    if password != password_again:
+        raise PasswordChangeError("Şifreler birbiriyle aynı değil.")
+    new_hash = hash_password(password)  # bcrypt yavaştır: kilidin DIŞINDA
+    with write_session() as session:
+        user = session.scalar(select(User).where(User.username == username.strip()))
+        if user is None or user.role != "instructor":
+            raise PasswordChangeError("Bu kullanıcı adıyla bir eğitmen hesabı yok.")
+        user.password_hash = new_hash

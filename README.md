@@ -124,6 +124,10 @@ Eğitmen uygulaması ilk kez açıldığında veri tabanında hiç eğitmen yoks
 ad soyad, kullanıcı adı ve şifreyi (iki kez) girip **Hesabı oluştur**'a basın. Ardından normal giriş
 ekranı açılır ve bu bilgilerle giriş yapılır. Şifre daha sonra **Ayarlar → Şifre değiştir** menüsünden değiştirilebilir.
 
+**Eğitmen şifresi unutulursa:** Python kurulu bilgisayarda proje klasöründen çalıştırılır (ağdan çalışmaz):
+`python -m scripts.reset_instructor` (.exe sürümünün veri tabanı için `--exe` ekleyin). Kullanıcı adını ve
+yeni şifreyi iki kez sorar.
+
 Denemek için hazır örnek veri isterseniz ilk kurulum yerine şunu çalıştırabilirsiniz:
 
 ```bash
