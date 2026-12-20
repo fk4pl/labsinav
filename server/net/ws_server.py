@@ -24,12 +24,13 @@ Kullanım:
 import asyncio
 import contextlib
 import logging
+import math
 import threading
 import time
 from collections.abc import Awaitable, Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol, TypeVar
 
 from websockets.asyncio.server import ServerConnection, serve
@@ -37,15 +38,18 @@ from websockets.exceptions import ConnectionClosed
 
 from evaluator.compiler import CompilerMissingError
 from evaluator.runner import EvaluationCancelled
-from server.db.models import utcnow
+from server.db.models import User, utcnow
 from server.services import code_eval, exam_session, grading
-from server.services.auth import PasswordChangeError, authenticate, change_password
+from server.services import registration
+from server.services.auth import PasswordChangeError, authenticate, change_password, load_user
+from server.services.registration import RegistrationError
 from server.services.event_log import Event, log_event
 from server.services.exam_session import ExamSessionError, FinishedExam
 from shared import config
 from shared.protocol import (
     ChangePasswordOk,
     ChangePasswordRequest,
+    RegisterRequest,
     Envelope,
     ErrorCode,
     ExamEnd,
@@ -76,6 +80,10 @@ logger = logging.getLogger(__name__)
 # Aynı öğrenci başka yerden girince eski bağlantıyı bu kodla kapatırız.
 CLOSE_DUPLICATE_SESSION = 4001
 CLOSE_ACCOUNT_CHANGED = 4002
+
+# Öğrenci kaydı: aynı IP'den art arda bu kadar yanlış sınıf kodu girilirse bu süre beklenir.
+MAX_WRONG_JOIN_CODES = 5
+JOIN_CODE_LOCK_SEC = 60
 
 # Süresi dolan sınav kontrolü bu aralıkla yapılır (saniye).
 EXAM_TICK_SEC = 1.0
@@ -178,6 +186,9 @@ class WsServer:
         # (öğrenci id, "run" | "measure") -> hak. Bağlantıya değil öğrenciye bağlı: yeniden
         # bağlanmak bekleme süresini sıfırlamaz. Sadece sunucu thread'i kullanır.
         self._code_slots: dict[tuple[int, str], CodeSlot] = {}
+        # IP -> (art arda yanlış sınıf kodu sayısı, bekleme bitişi). Bellekte tutulur; sadece
+        # sunucu thread'inden kullanılır. Bağlantı başına tutulsaydı yeniden bağlanınca sıfırlanırdı.
+        self._join_code_failures: dict[str, tuple[int, datetime | None]] = {}
         # Puanlama sırası: kâğıtlar tek tek puanlanır. Bu thread ağır iş yapmaz; derleme, test ve
         # ölçümü code_eval'deki executor'lara verip sonuçlarını bekler.
         self._grading_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="Puanlama")
@@ -499,6 +510,27 @@ class WsServer:
         slot.busy, slot.last_request = True, now
         return slot
 
+    def join_code_wait_sec(self, ip: str) -> int:
+        """Bu IP kayıt denemesi için kaç saniye daha beklemeli (0 = bekleme yok)."""
+        _count, locked_until = self._join_code_failures.get(ip, (0, None))
+        if locked_until is None:
+            return 0
+        remaining = (locked_until - self.clock()).total_seconds()
+        if remaining <= 0:
+            self._join_code_failures.pop(ip, None)  # süre doldu: sayaç sıfırdan başlar
+            return 0
+        return math.ceil(remaining)
+
+    def note_wrong_join_code(self, ip: str) -> None:
+        count = self._join_code_failures.get(ip, (0, None))[0] + 1
+        locked_until = None
+        if count >= MAX_WRONG_JOIN_CODES:
+            locked_until = self.clock() + timedelta(seconds=JOIN_CODE_LOCK_SEC)
+        self._join_code_failures[ip] = (count, locked_until)
+
+    def clear_join_code_failures(self, ip: str) -> None:
+        self._join_code_failures.pop(ip, None)
+
     async def log(self, event: str, at: datetime | None = None, **fields: Any) -> None:
         """Olayı ayrı thread'de loglar (dosya + veri tabanı yazması döngüyü bekletmesin)."""
         await asyncio.to_thread(log_event, event, at=at or self.clock(), **fields)
@@ -571,6 +603,11 @@ async def handle_login(server: WsServer, client: ClientState, envelope: Envelope
         )
         return
 
+    await _complete_login(server, client, user, envelope.id)
+
+
+async def _complete_login(server: WsServer, client: ClientState, user: User, msg_id: str | None) -> None:
+    """Kimliği doğrulanmış öğrenciyi oturuma alır: login_ok, varsa aktif sınavın exam_start'ı."""
     class_name = user.school_class.name if user.school_class else None
     student = ConnectedStudent(
         user_id=user.id, username=user.username, full_name=user.full_name,
@@ -581,7 +618,7 @@ async def handle_login(server: WsServer, client: ClientState, envelope: Envelope
     user_info = UserInfo(
         id=user.id, username=user.username, full_name=user.full_name, class_name=class_name
     )
-    await client.send(encode(MsgType.LOGIN_OK, LoginOk(user=user_info), envelope.id))
+    await client.send(encode(MsgType.LOGIN_OK, LoginOk(user=user_info), msg_id))
     client.login_ready = True
 
     # Sınav başladıktan sonra giren veya bağlantısı kopup geri gelen öğrenci:
@@ -591,6 +628,39 @@ async def handle_login(server: WsServer, client: ClientState, envelope: Envelope
     )
     if exam_id is not None:
         await server.send_exam_start(client, exam_id)
+
+
+async def handle_register(server: WsServer, client: ClientState, envelope: Envelope) -> None:
+    """Öğrenci kendi hesabını oluşturur; başarılıysa normal giriş akışıyla oturum açılır."""
+    request = parse_payload(envelope)
+    assert isinstance(request, RegisterRequest)
+    if client.student is not None:
+        await client.send_error(ErrorCode.BAD_REQUEST, "Zaten giriş yapılmış.", envelope.id)
+        return
+    wait = server.join_code_wait_sec(client.ip)
+    if wait:
+        await client.send_error(
+            ErrorCode.TOO_MANY_ATTEMPTS,
+            f"Çok sayıda hatalı sınıf kodu girildi. {wait} saniye sonra tekrar deneyin.", envelope.id,
+        )
+        return
+    try:
+        # bcrypt yavaştır; ayrı thread'de çalıştır ki diğer öğrenciler beklemesin.
+        user_id = await asyncio.to_thread(
+            registration.register_student, request.first_name, request.last_name, request.student_no,
+            request.join_code, request.password, request.password_again,
+        )
+    except RegistrationError as exc:
+        if exc.wrong_code:
+            server.note_wrong_join_code(client.ip)
+        await client.send_error(ErrorCode.REGISTER_REJECTED, exc.message, envelope.id)
+        return
+    server.clear_join_code_failures(client.ip)
+    user = await asyncio.to_thread(load_user, user_id)
+    assert user is not None
+    class_name = user.school_class.name if user.school_class else ""
+    await server.log(Event.REGISTERED, username=user.username, ip=client.ip, detail=class_name)
+    await _complete_login(server, client, user, envelope.id)
 
 
 async def handle_save_answer(server: WsServer, client: ClientState, envelope: Envelope) -> None:
@@ -754,7 +824,8 @@ HANDLERS: dict[str, Handler] = {
     MsgType.RUN_CODE: handle_run_code,
     MsgType.MEASURE_CODE: handle_measure_code,
     MsgType.CHANGE_PASSWORD: handle_change_password,
+    MsgType.REGISTER: handle_register,
 }
 
 # Giriş yapmadan gönderilebilen mesaj tipleri.
-PUBLIC_TYPES: set[str] = {MsgType.LOGIN, MsgType.PING}
+PUBLIC_TYPES: set[str] = {MsgType.LOGIN, MsgType.PING, MsgType.REGISTER}

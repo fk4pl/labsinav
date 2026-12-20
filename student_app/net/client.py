@@ -34,6 +34,7 @@ from shared.protocol import (
     FocusLostRequest,
     LoginOk,
     LoginRequest,
+    RegisterRequest,
     MeasureCodeRequest,
     MeasureResult,
     MsgType,
@@ -89,6 +90,7 @@ class ServerClient(QObject):
     session_replaced = Signal()           # aynı hesapla başka yerden giriş yapıldı
     password_changed = Signal()           # şifre değişti
     password_change_failed = Signal(str)  # şifre değişmedi (Türkçe sebep)
+    register_failed = Signal(str)         # kayıt yapılamadı (Türkçe sebep); başarıda logged_in gelir
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -99,6 +101,7 @@ class ServerClient(QObject):
 
         self._socket_open = False         # WebSocket bağlı mı
         self._credentials: LoginRequest | None = None
+        self._registration: RegisterRequest | None = None  # cevabı beklenen kayıt isteği
         self._logged_in_once = False      # en az bir kez başarıyla giriş yapıldı mı (otomatik yeniden giriş için)
         self._reconnecting = False
         self._attempt = 0
@@ -152,6 +155,22 @@ class ServerClient(QObject):
             self._send_login()
             return
         self.close()
+        self.host, self.port = host, port
+        self._open_socket()
+
+    def register(self, host: str, port: int, form: RegisterRequest) -> None:
+        """Gerekirse bağlanır ve kayıt olur. Sonuç: logged_in / register_failed / connection_error.
+
+        Başarılı kayıttan sonra bağlantı koparsa otomatik yeniden giriş öğrenci no + şifreyle yapılır.
+        """
+        self._registration = form
+        self._credentials = None
+        self._logged_in_once = False
+        if self._socket_open and (self.host, self.port) == (host, port):
+            self.request(MsgType.REGISTER, form)
+            return
+        self.close()
+        self._registration = form  # close() siler
         self.host, self.port = host, port
         self._open_socket()
 
@@ -236,6 +255,7 @@ class ServerClient(QObject):
     def close(self) -> None:
         """Bağlantıyı kapatır ve yeniden bağlanmayı durdurur (çıkış / pencere kapanışı)."""
         self._stop_reconnecting()
+        self._registration = None
         self._logged_in_once = False
         self._ping_timer.stop()
         self._connect_timer.stop()
@@ -272,6 +292,7 @@ class ServerClient(QObject):
     def _give_up(self, reason: str) -> None:
         """Bağlantı koptu ve bir daha denemeyeceğiz."""
         self._stop_reconnecting()
+        self._registration = None  # tekrar gönderilmez; öğrenci yeniden denerse "kayıtlı" cevabı alır
         self._logged_in_once = False
         self.connection_changed.emit(ConnectionState.OFFLINE)
         self.connection_lost.emit(reason)
@@ -285,7 +306,9 @@ class ServerClient(QObject):
         self._socket_open = True
         self._last_received = time.monotonic()
         self._ping_timer.start()
-        if self._credentials is not None:
+        if self._registration is not None:
+            self.request(MsgType.REGISTER, self._registration)
+        elif self._credentials is not None:
             self._send_login()
 
     def _on_disconnected(self) -> None:
@@ -326,6 +349,7 @@ class ServerClient(QObject):
             self._schedule_reconnect()  # sessizce tekrar dene
         else:
             self._credentials = None
+            self._registration = None
             self.connection_error.emit(message)
 
     @staticmethod
@@ -395,6 +419,11 @@ class ServerClient(QObject):
         # pong: saat yukarıda güncellendi, başka iş yok
 
     def _on_login_ok(self, payload: LoginOk) -> None:
+        if self._registration is not None:
+            # Kayıt oldu: bundan sonra (yeniden bağlanınca) normal girişle devam edilir.
+            form = self._registration
+            self._credentials = LoginRequest(username=form.student_no.strip(), password=form.password)
+            self._registration = None
         self._logged_in_once = True
         self._stop_reconnecting()
         # Önce logged_in: başka öğrenci girdiyse ekran eski cevapları siler. Ters sırada "bağlandı" haberi,
@@ -414,6 +443,10 @@ class ServerClient(QObject):
     def _on_error_message(self, payload: ErrorPayload, request_type: str) -> None:
         if request_type == MsgType.CHANGE_PASSWORD:
             self.password_change_failed.emit(payload.message)
+            return
+        if request_type == MsgType.REGISTER:
+            self._registration = None
+            self.register_failed.emit(payload.message)
             return
         if request_type != MsgType.LOGIN:
             self.error_received.emit(payload.code, payload.message, request_type)

@@ -39,6 +39,7 @@ class Event:
     FOCUS_LOST = "focus_lost"
     DISCONNECTED = "disconnected"
     DUPLICATE_SESSION = "duplicate_session"
+    REGISTERED = "registered"            # öğrenci kendi kaydını oluşturdu
 
 
 def log_event(

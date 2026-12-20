@@ -62,6 +62,8 @@ class SchoolClass(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(100), unique=True)
+    # Öğrencinin kendi kaydı için sınıf kodu (8 karakter). NULL = bu sınıfa kayıt kapalı.
+    join_code: Mapped[str | None] = mapped_column(String(8), unique=True, index=True)
 
     students: Mapped[list["User"]] = relationship(back_populates="school_class")
 

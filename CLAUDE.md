@@ -80,6 +80,7 @@ Her mesaj bir JSON zarfıdır:
 | `run_code` | `{exam_id, question_id, code}` | FİNAL: derle + tüm testleri çalıştır (karmaşıklık yok). Kodu kaydetmez; kayıt `save_answer` ile. Loglanmaz |
 | `measure_code` | `{exam_id, question_id, code}` | FİNAL: derle + karmaşıklığı ölç (yavaş, test çalıştırmaz). Loglanmaz |
 | `change_password` | `{old_password, new_password}` | Öğrenci kendi şifresini değiştirir; aktif sınav varken reddedilir |
+| `register` | `{first_name, last_name, student_no, join_code, password, password_again}` | Giriş gerektirmez; başarıda `login_ok`. Aynı IP'den 5 yanlış kod → 60 sn bekleme |
 
 Sunucu → İstemci:
 | type | payload |
@@ -103,7 +104,8 @@ sadece gizli olmayan testleri taşır.
 `error.code` değerleri: `BAD_REQUEST`, `UNKNOWN_TYPE`, `INVALID_CREDENTIALS`, `NOT_STUDENT`,
 `NOT_AUTHENTICATED`, `TIME_UP`, `ALREADY_SUBMITTED` (sınav zaten gönderilmiş),
 `EXAM_NOT_ACTIVE` (sınav yok / başlamadı / bu öğrenciye ait değil), `INTERNAL`,
-`ACCOUNT_INACTIVE` (öğrenci hesabı pasif), `PASSWORD_REJECTED` (şifre değiştirilemedi),
+`ACCOUNT_INACTIVE` (öğrenci hesabı pasif), `REGISTER_REJECTED` (kayıt yapılamadı),
+`TOO_MANY_ATTEMPTS` (art arda yanlış sınıf kodu), `PASSWORD_REJECTED` (şifre değiştirilemedi),
 `RUN_BUSY` (önceki `run_code`/`measure_code` bitmedi veya bekleme süresi dolmadı), `COMPILER_MISSING`
 (sunucuda gcc yok), `MEASURE_DISABLED` (öğrenci karmaşıklık ölçümü kapalı).
 `focus_lost` mesajına cevap dönmez (sadece loglanır).
@@ -121,7 +123,7 @@ Kritik kurallar:
 ## Veri tabanı şeması
 
 ```
-classes(id, name)
+classes(id, name, join_code UNIQUE NULL)                  -- join_code: öğrencinin kendi kaydı için 8 karakter
 users(id, username UNIQUE, full_name, password_hash, role['instructor'|'student'], class_id NULL,
       is_active DEFAULT 1)                                  -- pasif öğrenci giriş yapamaz
 categories(id, name UNIQUE)
@@ -175,7 +177,7 @@ event_logs(id, at, event, username, exam_id, ip, detail)
 
 - `logs/events.log` — JSON Lines (her satır bir olay): `{at, event, username, exam_id, ip, detail}`
   Olaylar: `login`, `login_failed`, `exam_started`, `submitted`, `auto_submitted`, `rejected_late`,
-  `focus_lost`, `disconnected`, `duplicate_session`, `exam_stopped`, `exam_extended`.
+  `focus_lost`, `disconnected`, `duplicate_session`, `exam_stopped`, `exam_extended`, `registered`.
   (`save_answer` çok sık geldiği için loglanmaz; cevabın kendisi zaten `answers.updated_at` ile tutulur.)
 - Aynı olaylar `event_logs` tablosuna da yazılır (eğitmen arayüzünde filtrelenebilir liste için).
 

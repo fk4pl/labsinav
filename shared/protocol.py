@@ -33,6 +33,7 @@ class MsgType:
     RUN_CODE = "run_code"          # derle + testleri çalıştır (karmaşıklık yok)
     MEASURE_CODE = "measure_code"  # derle + karmaşıklığı ölç (yavaş)
     CHANGE_PASSWORD = "change_password"  # öğrenci kendi şifresini değiştirir (sınav yokken)
+    REGISTER = "register"                # öğrenci kendi hesabını oluşturur (cevap: login_ok)
     # Sunucu -> İstemci
     RUN_RESULT = "run_result"
     MEASURE_RESULT = "measure_result"
@@ -63,6 +64,8 @@ class ErrorCode:
     COMPILER_MISSING = "COMPILER_MISSING"    # sunucuda gcc bulunamadı
     MEASURE_DISABLED = "MEASURE_DISABLED"    # öğrenci karmaşıklık ölçümü kapalı
     ACCOUNT_INACTIVE = "ACCOUNT_INACTIVE"    # öğrenci hesabı eğitmen tarafından pasifleştirildi
+    REGISTER_REJECTED = "REGISTER_REJECTED"  # kayıt yapılamadı (alan hatası / kod hatalı / numara kayıtlı)
+    TOO_MANY_ATTEMPTS = "TOO_MANY_ATTEMPTS"  # art arda çok hatalı sınıf kodu; bir süre beklemeli
     PASSWORD_REJECTED = "PASSWORD_REJECTED"  # şifre değiştirilemedi (mevcut şifre hatalı / kural / aktif sınav)
 
 
@@ -131,6 +134,15 @@ class MeasureCodeRequest(_Model):
 class ChangePasswordRequest(_Model):
     old_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=1, max_length=128)
+
+
+class RegisterRequest(_Model):
+    first_name: str = Field(max_length=100)
+    last_name: str = Field(max_length=100)
+    student_no: str = Field(max_length=64)
+    join_code: str = Field(max_length=32)
+    password: str = Field(max_length=128)
+    password_again: str = Field(max_length=128)
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +336,7 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     MsgType.PONG: Pong,
     MsgType.CHANGE_PASSWORD: ChangePasswordRequest,
     MsgType.CHANGE_PASSWORD_OK: ChangePasswordOk,
+    MsgType.REGISTER: RegisterRequest,
 }
 
 

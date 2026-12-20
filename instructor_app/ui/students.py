@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from instructor_app.ui.student_dialogs import ImportPreviewDialog, ImportWorker, StudentDialog
 from instructor_app.ui.widgets import PaddedDelegate, make_button
-from server.services import import_export, students
+from server.services import import_export, registration, students
 from server.services.exam_admin import ClassRow
 from server.services.import_export import ImportFileError, ImportRow
 from server.services.students import StudentAdminError, StudentRow
@@ -72,6 +72,8 @@ class StudentsPage(QWidget):
         left.addWidget(class_title)
         left.addWidget(self.class_list, stretch=1)
         left.addLayout(class_buttons)
+        left.addSpacing(8)
+        left.addWidget(self._build_join_code_box())
 
         self.students_title = QLabel()
         self.students_title.setObjectName("title")
@@ -133,6 +135,25 @@ class StudentsPage(QWidget):
         layout.addWidget(left_widget)
         layout.addLayout(right, stretch=1)
 
+    def _build_join_code_box(self) -> QWidget:
+        """Öğrencinin kendi kaydı için sınıf kodu: göster, oluştur / yenile, kaydı kapat."""
+        self.join_code_label = QLabel()
+        self.join_code_label.setWordWrap(True)
+        self.join_code_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.join_code_button = make_button("Kayıt kodu oluştur", "secondary")
+        self.join_code_button.clicked.connect(self._new_join_code)
+        self.close_registration_button = make_button("Kaydı kapat", "secondary")
+        self.close_registration_button.clicked.connect(self._close_registration)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.join_code_button)
+        buttons.addWidget(self.close_registration_button)
+        box = QWidget()
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.join_code_label)
+        layout.addLayout(buttons)
+        return box
+
     def showEvent(self, event: QShowEvent) -> None:
         """Sekmeye her gelindiğinde liste yenilenir (sınıflar başka sekmede de değişebilir)."""
         super().showEvent(event)
@@ -171,6 +192,7 @@ class StudentsPage(QWidget):
         current = self.current_class()
         rows = students.list_students(current.id) if current else []
         self.students_title.setText(f"{current.name} — {len(rows)} öğrenci" if current else "Sınıf seçin")
+        self._show_join_code()
         self.table.setRowCount(len(rows))
         for r, student in enumerate(rows):
             no_item = QTableWidgetItem(student.student_no)
@@ -203,6 +225,37 @@ class StudentsPage(QWidget):
     # ------------------------------------------------------------------
     # Sınıf işlemleri
     # ------------------------------------------------------------------
+
+    def _show_join_code(self) -> None:
+        current = self.current_class()
+        code = registration.get_join_code(current.id) if current else None
+        if code:
+            self.join_code_label.setText(f"Kayıt kodu: <b>{code}</b><br>Öğrenciler bu kodla kendileri kaydolabilir.")
+        else:
+            self.join_code_label.setText("Kayıt kodu yok: öğrenciler bu sınıfa kendileri kaydolamaz.")
+        self.join_code_button.setText("Kodu yenile" if code else "Kayıt kodu oluştur")
+        self.join_code_button.setEnabled(current is not None)
+        self.close_registration_button.setEnabled(bool(code))
+
+    def _new_join_code(self) -> None:
+        current = self.current_class()
+        if current is None:
+            return
+        if registration.get_join_code(current.id) and not ask_yes_no(
+            self, "Kodu yenile", "Yeni kod oluşturulunca eski kod geçersiz olur. Devam edilsin mi?",
+        ):
+            return
+        if self._run(registration.generate_join_code, current.id) is not None:
+            self._show_join_code()
+
+    def _close_registration(self) -> None:
+        current = self.current_class()
+        if current is None:
+            return
+        if ask_yes_no(self, "Kaydı kapat", f"{current.name} için kayıt kodu silinsin mi? "
+                      "Öğrenciler bu sınıfa artık kendileri kaydolamaz."):
+            self._run(registration.clear_join_code, current.id)
+            self._show_join_code()
 
     def _add_class(self) -> None:
         name, ok = QInputDialog.getText(self, "Sınıf ekle", "Sınıf adı (ör. 1. Öğretim A):")

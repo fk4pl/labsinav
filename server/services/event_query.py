@@ -31,6 +31,7 @@ EVENT_LABELS = {
     Event.FOCUS_LOST: "Pencereden çıktı",
     Event.DISCONNECTED: "Bağlantı koptu",
     Event.DUPLICATE_SESSION: "Çift oturum",
+    Event.REGISTERED: "Kayıt oldu",
 }
 
 EXPORT_HEADERS = ["Zaman", "Olay", "Öğrenci", "Sınav", "IP", "Ayrıntı"]

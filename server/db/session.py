@@ -73,6 +73,13 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("answers", "is_manual", "BOOLEAN NOT NULL DEFAULT 0"),
     ("code_results", "tests_json", "TEXT"),
     ("users", "is_active", "BOOLEAN NOT NULL DEFAULT 1"),
+    ("classes", "join_code", "VARCHAR(8)"),
+]
+
+# SQLite ALTER TABLE ADD COLUMN ile UNIQUE sütun eklenemez; benzersizlik indeksle sağlanır.
+# (Yeni veri tabanlarında create_all aynı adla oluşturur; IF NOT EXISTS sayesinde tekrar oluşturulmaz.)
+ADDED_INDEXES: list[str] = [
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_classes_join_code ON classes (join_code)",
 ]
 
 
@@ -91,6 +98,8 @@ def _add_missing_columns(engine: Engine) -> None:
             existing = {c["name"] for c in inspector.get_columns(table)}
             if column not in existing:
                 connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
+        for statement in ADDED_INDEXES:
+            connection.execute(text(statement))
 
 
 def reset_db() -> None:

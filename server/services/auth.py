@@ -50,6 +50,14 @@ def authenticate(username: str, password: str) -> User | None:
     return user
 
 
+def load_user(user_id: int) -> User | None:
+    """Kullanıcıyı sınıfıyla birlikte yükler (kayıttan sonra giriş akışı için)."""
+    with get_session() as session:
+        return session.scalar(
+            select(User).options(joinedload(User.school_class)).where(User.id == user_id)
+        )
+
+
 class PasswordChangeError(Exception):
     """Şifre değiştirilemedi. message: kullanıcıya gösterilebilir Türkçe açıklama."""
 

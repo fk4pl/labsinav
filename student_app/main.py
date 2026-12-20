@@ -37,6 +37,7 @@ from shared.protocol import (
     ExamStart,
     ExamUpdate,
     MsgType,
+    RegisterRequest,
     SaveAnswerRequest,
     SubmitOk,
     SubmitRequest,
@@ -54,6 +55,7 @@ from student_app.ui.exam_view import ExamView
 from student_app.ui.finished import FinishedPage
 from student_app.ui.login import LoginPage
 from student_app.ui.password_dialog import ChangePasswordDialog
+from student_app.ui.register_dialog import RegisterDialog
 from student_app.ui.style import FULL_STYLESHEET
 from student_app.ui.waiting import WaitingPage
 from student_app.ui.zoom import FontZoom
@@ -120,6 +122,8 @@ class StudentWindow(QMainWindow):
         self.login_page = LoginPage()
         self.login_page.login_requested.connect(self._on_login_requested)
         self.login_page.rediscover_requested.connect(self.start_discovery)
+        self.login_page.register_requested.connect(self._open_register_dialog)
+        self._register_dialog: RegisterDialog | None = None
         last = self._load_last_server()
         if last is not None:
             self.login_page.set_address_hint(*last)
@@ -164,6 +168,7 @@ class StudentWindow(QMainWindow):
         b.measure_result_received.connect(self.exam_view.on_measure_result)
         b.code_error_received.connect(self._on_code_error)
         b.password_changed.connect(self._on_password_changed)
+        b.register_failed.connect(self._on_register_failed)
         b.password_change_failed.connect(self._on_password_change_failed)
         b.run_timed_out.connect(partial(self.exam_view.on_code_timeout, MsgType.RUN_CODE))
         b.measure_timed_out.connect(partial(self.exam_view.on_code_timeout, MsgType.MEASURE_CODE))
@@ -250,11 +255,16 @@ class StudentWindow(QMainWindow):
         self.backend.login(host, port, username, password)
 
     def _on_login_failed(self, message: str) -> None:
+        if self._register_dialog is not None:  # kayıt sırasında bağlantı kurulamadı
+            self._register_dialog.show_error(message)
+            return
         self.login_page.set_busy(False)
         self.login_page.reset_password()
         self.login_page.show_error(message)
 
     def _on_logged_in(self, user: UserInfo) -> None:
+        if self._register_dialog is not None:
+            self._register_dialog.accept()  # kayıt başarılı: öğrenci doğrudan giriş yapmış olur
         if self._user is not None and (self._user.id != user.id or self._user.username != user.username):
             self.exam_view.reset()  # başka öğrenci: öncekinin cevapları taşınmasın
         self._user = user
@@ -266,6 +276,37 @@ class StudentWindow(QMainWindow):
         # Yeniden bağlanınca sınav/gönderildi ekranında kal; sunucu gerekirse exam_start yollar.
         if self.pages.currentWidget() is self.login_page:
             self.pages.setCurrentWidget(self.waiting_page)
+
+    # ------------------------------------------------------------------
+    # Kayıt ol (giriş ekranından)
+    # ------------------------------------------------------------------
+
+    def _open_register_dialog(self) -> None:
+        dialog = RegisterDialog(self)
+        dialog.register_requested.connect(self._on_register_requested)
+        dialog.finished.connect(self._on_register_dialog_closed)
+        self._register_dialog = dialog
+        dialog.open()
+
+    def _on_register_requested(self, form: RegisterRequest) -> None:
+        server, error = self.login_page.chosen_server()
+        if server is None:
+            assert self._register_dialog is not None
+            self._register_dialog.show_error(error)
+            return
+        if self._login_server is not None and self._login_server != server:
+            self.exam_view.reset()
+        self._login_server = server
+        self.backend.register(server[0], server[1], form)
+
+    def _on_register_failed(self, message: str) -> None:
+        if self._register_dialog is not None:
+            self._register_dialog.show_error(message)
+
+    def _on_register_dialog_closed(self, _result: int) -> None:
+        if self._register_dialog is not None:
+            self._register_dialog.deleteLater()
+            self._register_dialog = None
 
     # ------------------------------------------------------------------
     # Şifre değiştirme (bekleme ekranından)

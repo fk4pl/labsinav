@@ -49,6 +49,7 @@ EVENT_COLORS = {
     Event.EXAM_STOPPED: PRIMARY,
     Event.EXAM_EXTENDED: PRIMARY,
     Event.LOGIN: MUTED,
+    Event.REGISTERED: SUCCESS,
 }
 
 ALL_STUDENTS = "Tüm öğrenciler"

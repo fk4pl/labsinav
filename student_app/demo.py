@@ -93,6 +93,7 @@ class DemoBackend(QObject):
     code_error_received = Signal(str, int, str, str)
     password_changed = Signal()
     password_change_failed = Signal(str)
+    register_failed = Signal(str)
 
     def __init__(self, minutes: float, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -131,6 +132,10 @@ class DemoBackend(QObject):
             reply = SubmitOk(submitted_at=self.clock.now())
             QTimer.singleShot(FAKE_SAVE_DELAY_MS, self, partial(self.submit_confirmed.emit, reply))
         return "demo"
+
+    def register(self, host: str, port: int, form: BaseModel) -> None:
+        """Demo'da kayıt saklanmaz; giriş yapılmış gibi davranılır."""
+        self.logged_in.emit(DEMO_USER)
 
     def change_password(self, old_password: str, new_password: str) -> bool:
         """Demo'da şifre saklanmaz; değişmiş gibi davranılır."""

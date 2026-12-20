@@ -36,6 +36,7 @@ class LoginPage(QWidget):
     # (host, port, kullanıcı adı, şifre)
     login_requested = Signal(str, int, str, str)
     rediscover_requested = Signal()
+    register_requested = Signal()  # "Kayıt ol" (pencereyi main.py açar)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -96,6 +97,10 @@ class LoginPage(QWidget):
         self.login_button = QPushButton("Giriş yap")
         self.login_button.clicked.connect(self._submit)
         form.addWidget(self.login_button)
+        self.register_button = QPushButton("Hesabın yok mu? Kayıt ol")
+        self.register_button.setObjectName("secondary")
+        self.register_button.clicked.connect(self.register_requested)
+        form.addWidget(self.register_button)
 
         outer = QVBoxLayout(self)
         outer.addWidget(card, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -155,16 +160,22 @@ class LoginPage(QWidget):
     def reset_password(self) -> None:
         self.password_input.clear()
 
-    def _submit(self) -> None:
-        self.clear_error()
+    def chosen_server(self) -> tuple[tuple[str, int] | None, str]:
+        """(sunucu, hata mesajı): bulunan sunucu veya elle girilen IP. Sunucu yoksa hata metni döner."""
         server = self._server
         if self.address_row.isVisible():
             server = parse_address(self.address_input.text())
             if server is None:
-                self.show_error("Geçerli bir sunucu IP adresi girin.")
-                return
+                return None, "Geçerli bir sunucu IP adresi girin."
         if server is None:
-            self.show_error("Sunucu henüz bulunamadı, lütfen bekleyin.")
+            return None, "Sunucu henüz bulunamadı, lütfen bekleyin."
+        return server, ""
+
+    def _submit(self) -> None:
+        self.clear_error()
+        server, error = self.chosen_server()
+        if server is None:
+            self.show_error(error)
             return
         username = self.username_input.text().strip()
         password = self.password_input.text()
