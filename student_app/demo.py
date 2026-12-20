@@ -166,6 +166,9 @@ class DemoBackend(QObject):
     def close(self) -> None:
         self._end_timer.stop()
 
+    def logout(self) -> None:
+        self.close()
+
     def _on_time_up(self) -> None:
         assert self._exam is not None
         self.exam_ended.emit(ExamEnd(exam_id=self._exam.exam.id, reason="time_up"))

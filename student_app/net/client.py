@@ -244,6 +244,11 @@ class ServerClient(QObject):
         if self._socket.state() != QAbstractSocket.SocketState.UnconnectedState:
             self._socket.abort()
 
+    def logout(self) -> None:
+        """Öğrenci "Çıkış yap"a bastı: bağlantı kapanır, kayıtlı giriş bilgisi unutulur."""
+        self.close()
+        self._credentials = None
+
     # ------------------------------------------------------------------
     # Bağlanma ve yeniden bağlanma
     # ------------------------------------------------------------------

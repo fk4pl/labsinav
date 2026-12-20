@@ -125,10 +125,12 @@ class StudentWindow(QMainWindow):
             self.login_page.set_address_hint(*last)
         self.waiting_page = WaitingPage()
         self.waiting_page.change_password_requested.connect(self._open_password_dialog)
+        self.waiting_page.logout_requested.connect(self._logout)
         self._password_dialog: ChangePasswordDialog | None = None
         self.exam_view = ExamView(backend.clock, backup_dir)
         self.exam_view._allow_expiry_fallback = isinstance(backend, ServerClient)
         self.finished_page = FinishedPage()
+        self.finished_page.logout_requested.connect(self._logout)
 
         self.pages = QStackedWidget()
         for page in (self.login_page, self.waiting_page, self.exam_view, self.finished_page):
@@ -297,6 +299,19 @@ class StudentWindow(QMainWindow):
         if self._password_dialog is not None:
             self._password_dialog.deleteLater()
             self._password_dialog = None
+
+    def _logout(self) -> None:
+        """Güvenli çıkış (sadece sınav yokken): bağlantı kapanır, giriş ekranına dönülür."""
+        if self.pages.currentWidget() is self.exam_view:
+            return  # sınav sırasında düğme görünmez; yine de gelirse yok sayılır
+        self._close_password_dialog()
+        self.backend.logout()
+        self.exam_view.reset()  # sonraki öğrenci öncekinin ekranını görmesin (yedek dosyası silinmez)
+        self._user = None
+        self.login_page.set_busy(False)
+        self.login_page.reset_password()
+        self.login_page.clear_error()
+        self.pages.setCurrentWidget(self.login_page)
 
     def _back_to_login(self, reason: str) -> None:
         """Bağlantı koptu ve tekrar denenmeyecek: öğrenci yeniden giriş yapmalı."""

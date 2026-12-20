@@ -10,6 +10,7 @@ from student_app.ui.style import repolish
 
 class WaitingPage(QWidget):
     change_password_requested = Signal()
+    logout_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -42,9 +43,13 @@ class WaitingPage(QWidget):
         self.password_button = QPushButton("Şifre değiştir")
         self.password_button.setObjectName("secondary")
         self.password_button.clicked.connect(self.change_password_requested)
+        self.logout_button = QPushButton("Çıkış yap")
+        self.logout_button.setObjectName("secondary")
+        self.logout_button.clicked.connect(self.logout_requested)
         self.buttons_row = QHBoxLayout()
         self.buttons_row.addStretch()
         self.buttons_row.addWidget(self.password_button)
+        self.buttons_row.addWidget(self.logout_button)
         self.buttons_row.addStretch()
         self.notice_label = QLabel()
         self.notice_label.setObjectName("success")
