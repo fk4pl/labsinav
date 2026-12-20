@@ -50,9 +50,10 @@ gcc bilgisayarda zaten kuruluysa (`PATH`'te) bu adımlar gerekmez. Öğrenci bil
 
 - **Veri klasörünü aç**: bu klasörü dosya gezgininde açar.
 - **Veri tabanını yedekle…**: tarihli bir kopya kaydeder (ör. `labsinav_yedek_2026-11-10_14-30.db`).
-  Sınav sırasında da güvenle kullanılabilir. Geri yüklemek için uygulamayı kapatıp yedeği
-  veri klasörüne `labsinav.db` adıyla kopyalayın
-  (klasörde `labsinav.db-wal` / `labsinav.db-shm` dosyaları kaldıysa onları silin).
+  Sınav sırasında da güvenle kullanılabilir.
+- **Yedekten geri yükle…**: seçilen yedeği yükler. Sadece devam eden sınav ve bağlı öğrenci yokken çalışır.
+  Dosyanın geçerli bir LabSınav veri tabanı olduğu kontrol edilir, önce mevcut veri tabanının otomatik
+  yedeği veri klasörüne alınır (`labsinav_geri_yukleme_oncesi_<tarih>.db`); bitince uygulama kapanır, yeniden açılır.
 - **Örnek veri yükle (deneme)**: `python -m scripts.seed`'in yaptığını yapar (Python olmadan demo için).
   **Mevcut tüm veriyi siler**, önce onay ister; bitince uygulama kapanır, `egitmen / egitmen123` ile yeniden girilir.
 

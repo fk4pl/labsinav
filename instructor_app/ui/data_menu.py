@@ -2,6 +2,8 @@
 
 - Veri klasörünü aç: veri tabanının ve logların bulunduğu klasörü dosya gezgininde açar.
 - Veri tabanını yedekle…: tarihli bir kopya kaydeder (server/services/backup.py).
+- Yedekten geri yükle…: seçilen yedeği yükler. Sadece devam eden sınav ve bağlı öğrenci yokken.
+  Önce mevcut veri tabanının otomatik yedeği alınır, sunucu durdurulur; iş bitince uygulama kapanır.
 - Örnek veri yükle (deneme): python -m scripts.seed'in yaptığını yapar; .exe sürümünde
   Python olmadan demo verisi yüklenebilsin diye. Mevcut TÜM veriyi siler, önce onay ister.
   Giriş yapmış eğitmen hesabı da silindiği için iş bitince uygulama kapanır.
@@ -19,7 +21,13 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QPr
 from scripts.seed import INSTRUCTOR, load_demo_data
 from server.net.ws_server import WsServer
 from server.services import exam_admin
-from server.services.backup import backup_database, default_backup_name
+from server.services.backup import (
+    BackupError,
+    backup_database,
+    default_backup_name,
+    restore_database,
+    validate_backup,
+)
 from shared import config
 
 logger = logging.getLogger(__name__)
@@ -28,6 +36,13 @@ SEED_CONFIRM_TEXT = (
     "Örnek veri yüklenince veri tabanındaki TÜM veriler (sorular, sınavlar, öğrenciler, "
     "sonuçlar, eğitmen hesapları) SİLİNİR ve yerine deneme verisi konur.\n\n"
     "Önemli verileriniz varsa önce \"Veri tabanını yedekle…\" ile yedek alın.\n\n"
+    "Devam edilsin mi?"
+)
+
+RESTORE_CONFIRM_TEXT = (
+    "Seçilen yedek yüklenecek. Veri tabanındaki MEVCUT veriler yedekteki verilerle DEĞİŞTİRİLECEK.\n\n"
+    "Önce mevcut veri tabanının otomatik yedeği veri klasörüne kaydedilir.\n"
+    "Öğrenci sunucusu durdurulur ve iş bitince uygulama kapanır; yeniden açmanız gerekir.\n\n"
     "Devam edilsin mi?"
 )
 
@@ -59,6 +74,7 @@ class DataMenu(QObject):
     def add_actions(self, menu: QMenu) -> None:
         menu.addAction("Veri klasörünü aç", self.open_data_folder)
         menu.addAction("Veri tabanını yedekle…", self.backup)
+        menu.addAction("Yedekten geri yükle…", self.restore)
         menu.addSeparator()
         menu.addAction("Örnek veri yükle (deneme)", self.load_demo_data)
 
@@ -89,6 +105,64 @@ class DataMenu(QObject):
             )
             return
         QMessageBox.information(self._parent, "Yedek alındı", f"Yedek kaydedildi:\n{path}")
+
+    # --- Yedekten geri yükleme ---
+
+    def restore(self) -> None:
+        reason = self._restore_blocked_reason()
+        if reason is not None:
+            QMessageBox.warning(self._parent, "Geri yüklenemez", reason)
+            return
+        documents = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+        path, _filter = QFileDialog.getOpenFileName(
+            self._parent, "Yedekten geri yükle", documents or str(Path.home()), "Veri tabanı (*.db)",
+        )
+        if not path:
+            return
+        try:
+            validate_backup(Path(path))
+        except BackupError as error:
+            QMessageBox.warning(self._parent, "Geri yüklenemez", error.message)
+            return
+        answer = QMessageBox.warning(
+            self._parent, "Yedekten geri yükle", RESTORE_CONFIRM_TEXT,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,  # Enter'a yanlışlıkla basılırsa yüklenmesin
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        reason = self._restore_blocked_reason()  # soru açıkken öğrenci bağlanmış olabilir
+        if reason is not None:
+            QMessageBox.warning(self._parent, "Geri yüklenemez", reason)
+            return
+        self._server.stop()  # sunucu thread'i geri yükleme sırasında veri tabanına yazmasın
+        self._finish_restore(Path(path))
+
+    def _finish_restore(self, path: Path) -> None:
+        """Sunucu durdu: geri yükler, sonucu söyler ve uygulamayı kapatır (her iki durumda da)."""
+        try:
+            safety = restore_database(path, datetime.now())
+        except (BackupError, OSError, sqlite3.Error):
+            logger.exception("Yedekten geri yüklenemedi")
+            QMessageBox.critical(
+                self._parent, "Geri yüklenemedi",
+                "Yedek yüklenemedi; mevcut veriler değişmedi.\n\n"
+                "Öğrenci sunucusu durduruldu; uygulama şimdi kapanacak, yeniden açın.",
+            )
+        else:
+            QMessageBox.information(
+                self._parent, "Yedek yüklendi",
+                "Yedek yüklendi. Uygulama şimdi kapanacak; yeniden açıp giriş yapın.\n\n"
+                f"Önceki veri tabanının yedeği:\n{safety}",
+            )
+        QApplication.quit()
+
+    def _restore_blocked_reason(self) -> str | None:
+        if exam_admin.list_running_exams():
+            return "Devam eden bir sınav var. Yedek, sınav bittikten sonra geri yüklenebilir."
+        if self._server.connected_students():
+            return "Bağlı öğrenciler var. Geri yüklemeden önce öğrenci uygulamalarını kapatın."
+        return None
 
     # --- Örnek veri ---
 

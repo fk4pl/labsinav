@@ -117,6 +117,13 @@ def get_session() -> Iterator[Session]:
 
 
 @contextmanager
+def exclusive_write() -> Iterator[None]:
+    """Yazma kilidini oturum açmadan alır: dosyanın tamamını değiştiren işler için (yedekten geri yükleme)."""
+    with _write_lock:
+        yield
+
+
+@contextmanager
 def write_session() -> Iterator[Session]:
     """Yazma yapan işlemler için oturum: kilit alınır, iş bitince commit edilir.
 
