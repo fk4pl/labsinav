@@ -28,6 +28,7 @@ def _line(max_length: int, password: bool = False) -> QLineEdit:
     return field
 
 
+# ÖZELLİK: Öğrenci kaydı ve kayıt kodu — Öğrenci uygulamasındaki Kayıt ol penceresi.
 class RegisterDialog(QDialog):
     register_requested = Signal(object)  # RegisterRequest
 

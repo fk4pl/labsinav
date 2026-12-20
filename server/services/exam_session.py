@@ -111,6 +111,7 @@ class SubmitResult:
 # Eğitmen işlemleri: başlat, uzat, durdur
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Sınav başlatma ve dağıtma — Sınavı running yapar, started_at ve ends_at'i sunucu saatiyle yazar.
 def start_exam(exam_id: int, now: datetime) -> ExamTiming:
     """Taslak sınavı başlatır: durum 'running', bitiş = şimdi + süre."""
     with write_session() as session:
@@ -122,6 +123,7 @@ def start_exam(exam_id: int, now: datetime) -> ExamTiming:
         return ExamTiming(exam.id, exam.class_id, exam.ends_at)
 
 
+# ÖZELLİK: Süre yönetimi (ends_at) — Çalışan sınava ek süre verir (ends_at ileri alınır).
 def extend_exam(exam_id: int, minutes: int, now: datetime) -> ExamTiming:
     """Devam eden sınava süre ekler. Yeni bitiş saatini döner."""
     if not 1 <= minutes <= MAX_EXTEND_MINUTES:
@@ -144,6 +146,7 @@ def stop_exam(exam_id: int, now: datetime) -> FinishedExam:
         return _finish_exam(session, exam, "instructor_stopped", now)
 
 
+# ÖZELLİK: Sınavı yeniden açma — Bitmiş sınavı ek süreyle açar; sadece otomatik gönderilen kâğıtlar döner.
 def reopen_exam(exam_id: int, minutes: int, now: datetime) -> ReopenedExam:
     """Bitmiş sınavı ek süreyle yeniden açar.
 
@@ -188,6 +191,7 @@ def _check_can_reopen(session: Session, exam: Exam, now: datetime) -> None:
         )
 
 
+# ÖZELLİK: Otomatik gönderim — Süresi dolan sınavları bitirir, gönderilmemiş kâğıtları otomatik gönderir.
 def finish_expired_exams(now: datetime) -> list[FinishedExam]:
     """Süresi dolmuş tüm 'running' sınavları bitirir. Sunucu bunu saniyede bir çağırır.
 
@@ -208,6 +212,7 @@ def finish_expired_exams(now: datetime) -> list[FinishedExam]:
     return finished
 
 
+# ÖZELLİK: Otomatik gönderim — Sınavı finished yapar, açık kâğıtları auto_submitted olarak kapatır.
 def _finish_exam(session: Session, exam: Exam, reason: str, at: datetime) -> FinishedExam:
     """Gönderilmemiş submission'ları kayıtlı cevaplarla gönderir, sınavı 'finished' yapar."""
     open_submissions = session.scalars(
@@ -257,6 +262,7 @@ def _check_running(exam: Exam, now: datetime) -> None:
 # Öğrencinin sınava girmesi (ilk giriş ve yeniden bağlanma)
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Oturum ve yeniden bağlanma — Tekrar giriş yapan öğrencinin devam eden sınavını bulur.
 def find_active_exam_for_student(student_id: int, now: datetime) -> int | None:
     """Öğrencinin şu an girmesi gereken sınavın id'si; yoksa None.
 
@@ -334,6 +340,7 @@ def _backup_identity(exam: Exam, student: User) -> str:
     return hashlib.sha256(identity.encode()).hexdigest()
 
 
+# ÖZELLİK: Sınav başlatma ve dağıtma — Öğrenciye gidecek exam_start mesajını (sorular, ends_at, kayıtlı cevaplar) hazırlar.
 def build_exam_start(exam_id: int, student_id: int, now: datetime) -> ExamStart:
     """Öğrenciye gidecek sınav içeriği. CEVAP ANAHTARI İÇERMEZ.
 
@@ -367,6 +374,7 @@ def build_exam_start(exam_id: int, student_id: int, now: datetime) -> ExamStart:
         )
 
 
+# ÖZELLİK: Cevap anahtarı gizliliği — Veritabanı sorusunu cevap anahtarı olmadan QuestionForStudent'a çevirir.
 def _question_for_student(exam_question: ExamQuestion) -> QuestionForStudent:
     question = exam_question.question
     options = []
@@ -406,6 +414,7 @@ def _saved_answers(session: Session, submission_id: int) -> dict[int, SavedAnswe
 # Öğrenci işlemleri: cevap kaydet, gönder
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Cevap kaydetme — Öğrencinin cevabını kaydeder; süre dolduysa TIME_UP ile reddeder.
 def save_answer(student_id: int, request: SaveAnswerRequest, ip: str, now: datetime) -> SaveResult:
     """Cevabı kaydeder (varsa günceller, yoksa ekler)."""
     with write_session() as session:
@@ -420,6 +429,7 @@ def save_answer(student_id: int, request: SaveAnswerRequest, ip: str, now: datet
         return SaveResult(question.id, now, _count_answered(session, submission.id))
 
 
+# ÖZELLİK: Sınavı gönderme — Öğrencinin kâğıdını submitted yapar.
 def submit(student_id: int, exam_id: int, ip: str, now: datetime) -> SubmitResult:
     """Öğrenci sınavı bitirir. İkinci kez gönderilemez."""
     with write_session() as session:
@@ -512,6 +522,7 @@ def is_answer_filled(answer: Answer) -> bool:
 # Küçük yardımcılar
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Süre yönetimi (ends_at) — Süre doldu mu? Kararı sunucu saati verir.
 def _is_time_up(exam: Exam, now: datetime) -> bool:
     return exam.ends_at is not None and now >= exam.ends_at
 

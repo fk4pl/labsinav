@@ -43,6 +43,7 @@ class BackupData:
     sent_answers: dict[int, SavedAnswer] = field(default_factory=dict)
 
 
+# ÖZELLİK: Yerel yedek — Cevapları öğrenci bilgisayarında dosyaya yedekler; bağlantı koparsa kaybolmaz.
 class LocalBackup:
     def __init__(self, directory: Path, username: str, exam_id: int, identity: str | None = None) -> None:
         self.username = username

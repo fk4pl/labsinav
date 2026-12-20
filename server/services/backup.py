@@ -37,6 +37,7 @@ def current_db_path() -> Path:
     return Path(get_engine().url.database or "")
 
 
+# ÖZELLİK: Yedek ve geri yükleme — Veritabanının çalışırken güvenli kopyasını alır.
 def backup_database(target: Path, source: Path | None = None) -> Path:
     """source veri tabanını (varsayılan: uygulamanın kullandığı dosya) target'a kopyalar.
 
@@ -61,6 +62,7 @@ def safety_backup_name(now: datetime) -> str:
     return f"labsinav_geri_yukleme_oncesi_{now:%Y-%m-%d_%H-%M-%S}.db"
 
 
+# ÖZELLİK: Yedek ve geri yükleme — Geri yüklenecek dosyanın sağlam bir LabSınav yedeği olduğunu kontrol eder.
 def validate_backup(path: Path) -> None:
     """Dosya geçerli bir LabSınav veri tabanı mı? Değilse BackupError."""
     if not path.is_file():
@@ -82,6 +84,7 @@ def validate_backup(path: Path) -> None:
         raise BackupError("Seçilen dosya bir LabSınav veri tabanı değil.")
 
 
+# ÖZELLİK: Yedek ve geri yükleme — Önce güvenlik yedeği alır, sonra seçilen yedeği geri yükler.
 def restore_database(source: Path, now: datetime) -> Path:
     """source yedeğini uygulamanın veri tabanının yerine koyar; otomatik yedeğin yolunu döner.
 

@@ -32,6 +32,7 @@ def get_local_ip() -> str:
     return "127.0.0.1"
 
 
+# ÖZELLİK: Sunucu keşfi (UDP) — Eğitmen tarafı: UDP broadcast sorularına sunucunun portuyla cevap verir.
 class DiscoveryResponder(threading.Thread):
     """Keşif isteklerine cevap veren arka plan thread'i."""
 
@@ -80,6 +81,7 @@ def _parse_answer(data: bytes) -> int | None:
     return port if isinstance(port, int) else None
 
 
+# ÖZELLİK: Sunucu keşfi (UDP) — Öğrenci tarafı: ağa UDP broadcast atıp sunucuyu bulur.
 def discover_server(
     timeout: float = config.DISCOVERY_TIMEOUT_SEC, port: int = config.DISCOVERY_PORT
 ) -> tuple[str, int] | None:

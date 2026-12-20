@@ -69,6 +69,7 @@ def get_engine() -> Engine:
 # create_all() var olan tabloya sütun eklemez; eski veri tabanı dosyası olan biri
 # git pull yapınca uygulama çökmesin diye bu sütunlar init_db()'de elle eklenir.
 # Yeni sütun eklerken buraya da bir satır ekleyin (DEFAULT değeri olmalı).
+# ÖZELLİK: Eski veritabanına sütun ekleme (ADDED_COLUMNS) — Sonradan eklenen sütunların listesi; init_db eski dosyaya bunları ekler.
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("answers", "is_manual", "BOOLEAN NOT NULL DEFAULT 0"),
     ("code_results", "tests_json", "TEXT"),
@@ -84,6 +85,7 @@ ADDED_INDEXES: list[str] = [
 ]
 
 
+# ÖZELLİK: Veritabanı tabloları — Tabloları oluşturur ve eksik sütunları ekler.
 def init_db() -> None:
     """Eksik tabloları oluşturur (var olanlara dokunmaz), eksik sütunları ekler."""
     engine = get_engine()
@@ -91,6 +93,7 @@ def init_db() -> None:
     _add_missing_columns(engine)
 
 
+# ÖZELLİK: Eski veritabanına sütun ekleme (ADDED_COLUMNS) — ADDED_COLUMNS'taki eksik sütunları ve indeksleri ekler.
 def _add_missing_columns(engine: Engine) -> None:
     """ADDED_COLUMNS'taki sütunlardan tabloda olmayanları ALTER TABLE ile ekler."""
     inspector = inspect(engine)
@@ -133,6 +136,7 @@ def exclusive_write() -> Iterator[None]:
         yield
 
 
+# ÖZELLİK: Veritabanı tabloları — Veritabanına yazan kod için tek yazma kilidi (write_session).
 @contextmanager
 def write_session() -> Iterator[Session]:
     """Yazma yapan işlemler için oturum: kilit alınır, iş bitince commit edilir.

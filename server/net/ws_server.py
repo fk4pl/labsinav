@@ -294,6 +294,7 @@ class WsServer:
         finally:
             await self._unregister(client)
 
+    # ÖZELLİK: Mesaj yönlendirme (HANDLERS) — Gelen JSON mesajı çözer, giriş kontrolü yapar ve HANDLERS'taki fonksiyona yollar.
     async def _dispatch(self, client: ClientState, raw: str | bytes) -> None:
         """Gelen mesajı çözer ve uygun handler'a yönlendirir."""
         msg_id = None
@@ -328,6 +329,7 @@ class WsServer:
     # Oturum kaydı
     # ------------------------------------------------------------------
 
+    # ÖZELLİK: Oturum ve yeniden bağlanma — Öğrenciyi bağlı listesine ekler; aynı öğrencinin eski bağlantısını kapatır.
     async def register(self, client: ClientState, student: ConnectedStudent) -> None:
         """Girişi kaydeder. Aynı öğrenci başka yerden bağlıysa eski bağlantıyı kapatır."""
         with self._lock:
@@ -382,6 +384,7 @@ class WsServer:
         self._spawn(self._send_exam_start_to_class(started.class_id, exam_id))
         return started.ends_at
 
+    # ÖZELLİK: Sınav başlatma ve dağıtma — Sınıftaki bağlı tüm öğrencilere exam_start gönderir.
     async def _send_exam_start_to_class(self, class_id: int, exam_id: int) -> None:
         # Üyelik girişten sonra değişebilir; servis güncel sınıfı doğrular.
         with self._lock:
@@ -411,6 +414,7 @@ class WsServer:
             await client.send(message)
         return updated.ends_at
 
+    # ÖZELLİK: Sınavı yeniden açma — Yeniden açılan sınavı loglar ve öğrencilere tekrar gönderir.
     async def _reopen_exam(self, exam_id: int, minutes: int) -> datetime:
         reopened = await asyncio.to_thread(exam_session.reopen_exam, exam_id, minutes, self.clock())
         await self.log(
@@ -427,6 +431,7 @@ class WsServer:
         await self.log(Event.EXAM_STOPPED, exam_id=exam_id)
         await self._announce_finished(finished)
 
+    # ÖZELLİK: Süre yönetimi (ends_at) — Her saniye süresi dolan sınavları bulup bitirir.
     async def _exam_ticker(self) -> None:
         """Saniyede bir süresi dolan sınavları bitirir.
 
@@ -525,6 +530,7 @@ class WsServer:
         slot.busy, slot.last_request = True, now
         return slot
 
+    # ÖZELLİK: Öğrenci kaydı ve kayıt kodu — Yanlış kod yüzünden bu IP'nin kaç saniye beklemesi gerektiğini döner.
     def join_code_wait_sec(self, ip: str) -> int:
         """Bu IP kayıt denemesi için kaç saniye daha beklemeli (0 = bekleme yok)."""
         _count, locked_until = self._join_code_failures.get(ip, (0, None))
@@ -582,6 +588,7 @@ def start_server(observer: ServerObserver | None = None, port: int = config.WS_P
 Handler = Callable[[WsServer, ClientState, Envelope], Awaitable[None]]
 
 
+# ÖZELLİK: Giriş ve rol kontrolü — Öğrenci girişini işler: şifre, rol (sadece öğrenci) ve pasif hesap kontrolü.
 async def handle_login(server: WsServer, client: ClientState, envelope: Envelope) -> None:
     request = parse_payload(envelope)
     assert isinstance(request, LoginRequest)
@@ -645,6 +652,7 @@ async def _complete_login(server: WsServer, client: ClientState, user: User, msg
         await server.send_exam_start(client, exam_id)
 
 
+# ÖZELLİK: Öğrenci kaydı ve kayıt kodu — register mesajını işler; aynı IP'den çok yanlış kodu engeller.
 async def handle_register(server: WsServer, client: ClientState, envelope: Envelope) -> None:
     """Öğrenci kendi hesabını oluşturur; başarılıysa normal giriş akışıyla oturum açılır."""
     request = parse_payload(envelope)
@@ -678,6 +686,7 @@ async def handle_register(server: WsServer, client: ClientState, envelope: Envel
     await _complete_login(server, client, user, envelope.id)
 
 
+# ÖZELLİK: Cevap kaydetme — save_answer mesajını işler ve save_ok döner.
 async def handle_save_answer(server: WsServer, client: ClientState, envelope: Envelope) -> None:
     request = parse_payload(envelope)
     assert isinstance(request, SaveAnswerRequest) and client.student is not None
@@ -711,6 +720,7 @@ async def handle_submit(server: WsServer, client: ClientState, envelope: Envelop
     server.grade_in_background([result.submission_id])
 
 
+# ÖZELLİK: Odak kaybı ve kiosk — Öğrenci pencereden çıktığında olayı loglar, eğitmene haber verir.
 async def handle_focus_lost(server: WsServer, client: ClientState, envelope: Envelope) -> None:
     """Öğrenci sınav penceresinden çıktı. Sadece loglanır, cevap gönderilmez."""
     request = parse_payload(envelope)
@@ -805,6 +815,7 @@ async def _reject(
     await client.send_error(exc.code, exc.message, envelope.id)
 
 
+# ÖZELLİK: Şifre değiştirme — change_password mesajını işler; sınav sırasında reddeder.
 async def handle_change_password(server: WsServer, client: ClientState, envelope: Envelope) -> None:
     """Öğrenci kendi şifresini değiştirir. Aktif (gönderilmemiş) sınavı varken yapılamaz."""
     request = parse_payload(envelope)
@@ -830,6 +841,7 @@ async def handle_ping(server: WsServer, client: ClientState, envelope: Envelope)
 
 
 # Mesaj tipi -> handler. Yeni mesaj tipleri buraya eklenir.
+# ÖZELLİK: Mesaj yönlendirme (HANDLERS) — Mesaj tipi → işleyici fonksiyon tablosu.
 HANDLERS: dict[str, Handler] = {
     MsgType.LOGIN: handle_login,
     MsgType.SAVE_ANSWER: handle_save_answer,

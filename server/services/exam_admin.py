@@ -232,6 +232,7 @@ def _to_row(exam: Exam) -> ExamRow:
 # Doğrulama
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Sınav oluşturma — Sınav taslağındaki hataları Türkçe mesaj listesi olarak döner.
 def validate_exam_draft(draft: ExamDraft) -> list[str]:
     """Taslaktaki hataları Türkçe liste olarak döner (boş liste = sorun yok).
 
@@ -291,6 +292,7 @@ def _check_references(session: Session, draft: ExamDraft, old_question_ids: set[
 # Sınav yazma
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Sınav oluşturma — Taslak sınavı (sınıf, süre, sorular, puanlar) kaydeder.
 def create_exam(draft: ExamDraft, created_by: int | None) -> int:
     """Yeni taslak sınav oluşturur, id'sini döner."""
     _check_valid(draft)
@@ -376,6 +378,7 @@ def _get_draft(session: Session, exam_id: int, action: str) -> Exam:
 # Rastgele soru seçme
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Sınav oluşturma — Soru bankasından rastgele soru seçer.
 def pick_random_questions(
     category_id: int | None, count: int, exclude_ids: set[int],
     rng: random.Random | None = None,

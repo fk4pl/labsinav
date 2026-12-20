@@ -17,6 +17,7 @@ def _password_input(placeholder: str) -> QLineEdit:
     return field
 
 
+# ÖZELLİK: Şifre değiştirme — Öğrencinin şifre değiştirme penceresi.
 class ChangePasswordDialog(QDialog):
     # (mevcut şifre, yeni şifre)
     change_requested = Signal(str, str)

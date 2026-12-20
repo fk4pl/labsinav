@@ -222,6 +222,7 @@ def _measure_unless_cached(
 # Öğrenciye giden sonuçlar (sınav sırasında)
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Test çalıştırma — Derle ve Test Et: öğrenciye test sonuçlarını gizli testleri saklayarak döner.
 def run_for_student(spec: CodeSpec, code: str) -> RunResult:
     """Derler ve tüm testleri çalıştırır. gcc yoksa CompilerMissingError fırlar."""
     cancel = _stop
@@ -383,6 +384,7 @@ def reference_warnings(draft: CodeDraft, evaluation: CodeEvaluation) -> list[str
     return warnings
 
 
+# ÖZELLİK: Karmaşıklık puanı — Kod puanı = puan × (test ağırlığı × p + karmaşıklık ağırlığı × u × p).
 def calculate_score(
     full_points: float, weight_tests: float, weight_complexity: float, test_ratio: float, fit: float
 ) -> dict:

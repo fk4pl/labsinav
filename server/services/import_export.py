@@ -60,6 +60,7 @@ PERCENT_FORMAT = "0%"
 MAX_TEXT_WIDTH = 60  # uzun soru metinleri sütunu aşırı genişletmesin
 
 
+# ÖZELLİK: Excel dışa aktarma — Sınav sonuçlarını sayfa sayfa Excel dosyasına yazar.
 def export_results_xlsx(exam_id: int, path: Path | str) -> None:
     """Sınav sonuçlarını Excel dosyasına yazar. Dosya açıksa/yazılamıyorsa OSError fırlar."""
     summary = results.exam_summary(exam_id)
@@ -367,6 +368,7 @@ class _Columns:
     last: int | None = None      # ... ve "Soyadı"
 
 
+# ÖZELLİK: Excel içe aktarma — Öğrenci listesi dosyasını okur, hatalı satırları gösterir.
 def preview_student_import(path: Path | str) -> ImportPreview:
     """Dosyayı okur ve doğrular; veri tabanına yazmaz. Okunamazsa ImportFileError."""
     rows = _read_rows(Path(path))
@@ -385,6 +387,7 @@ def preview_student_import(path: Path | str) -> ImportPreview:
     return preview
 
 
+# ÖZELLİK: Excel içe aktarma — Önizlenen öğrencileri sınıfa ekler.
 def apply_student_import(rows: list[ImportRow], class_id: int) -> int:
     """Önizlemedeki "eklenecek" satırları ekler; eklenen öğrenci sayısını döner.
 

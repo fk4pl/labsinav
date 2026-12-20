@@ -17,12 +17,14 @@ PASSWORD_TOO_LONG = "Şifre UTF-8 kodlamasında en fazla 72 bayt olabilir (Türk
 _DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=4)).decode()
 
 
+# ÖZELLİK: Şifre hashleme (bcrypt) — Şifreyi bcrypt ile tuzlayıp hash'ler; düz şifre hiç saklanmaz.
 def hash_password(password: str) -> str:
     """Şifreyi bcrypt ile hash'ler. Veri tabanına bu değer yazılır."""
     salt = bcrypt.gensalt(rounds=config.BCRYPT_ROUNDS)
     return bcrypt.hashpw(password.encode("utf-8"), salt).decode("ascii")
 
 
+# ÖZELLİK: Şifre hashleme (bcrypt) — Girilen şifreyi kayıtlı bcrypt hash'iyle karşılaştırır.
 def verify_password(password: str, password_hash: str) -> bool:
     """Şifre, hash ile eşleşiyor mu?"""
     try:
@@ -31,6 +33,7 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+# ÖZELLİK: Giriş ve rol kontrolü — Kullanıcı adı ve şifreyi doğrular, kullanıcıyı (rolüyle) döner.
 def authenticate(username: str, password: str) -> User | None:
     """Kullanıcı adı ve şifre doğruysa User döner, değilse None.
 
@@ -66,6 +69,7 @@ class PasswordChangeError(Exception):
         self.message = message
 
 
+# ÖZELLİK: Şifre değiştirme — Eski şifreyi doğrulayıp yeni şifreyi kaydeder.
 def change_password(user_id: int, old_password: str, new_password: str) -> None:
     """Eski şifre doğruysa yeni şifreyi kaydeder. Kurala uymazsa PasswordChangeError."""
     if len(new_password) < MIN_PASSWORD_LENGTH:
@@ -155,6 +159,7 @@ def create_first_instructor(full_name: str, username: str, password: str, passwo
 # Eğitmen şifre kurtarma (scripts/reset_instructor.py; sadece eğitmen bilgisayarında, ağdan değil)
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Eğitmen şifre kurtarma — Unutulan eğitmen şifresini yenisiyle değiştirir.
 def reset_instructor_password(username: str, password: str, password_again: str) -> None:
     """Eğitmenin şifresini eskisini sormadan değiştirir. Kurala uymazsa PasswordChangeError."""
     if len(password) < MIN_PASSWORD_LENGTH:

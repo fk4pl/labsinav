@@ -56,6 +56,7 @@ EVENT_COLORS = {
 ALL_STUDENTS = "Tüm öğrenciler"
 
 
+# ÖZELLİK: Loglar — Eğitmenin filtrelenebilir log ekranı.
 class LogsPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)

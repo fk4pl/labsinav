@@ -55,6 +55,7 @@ class GradingError(Exception):
 # Cevap karşılaştırma
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Cevap normalleştirme — Klasik cevabı karşılaştırmadan önce sadeleştirir (boşluk, harf, Türkçe İ/ı, noktalama).
 def normalize_answer(text: str | None) -> str:
     """Klasik cevabı karşılaştırmaya hazırlar.
 
@@ -70,6 +71,7 @@ def normalize_answer(text: str | None) -> str:
     return text.rstrip(TRAILING_PUNCTUATION).rstrip()
 
 
+# ÖZELLİK: Puanlama — Çoktan seçmeli ve klasik cevabın doğru olup olmadığına karar verir.
 def is_answer_correct(question: Question, answer: Answer) -> bool | None:
     """Test veya klasik cevap doğru mu? (Kod cevabını code_eval değerlendirir; burada None döner.)"""
     if question.type == "mcq":
@@ -85,6 +87,7 @@ def is_answer_correct(question: Question, answer: Answer) -> bool | None:
 # Puanlama
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Puanlama — Gönderilen kâğıdın tüm cevaplarını puanlar ve toplam puanı yazar.
 def grade_submission(submission_id: int) -> bool:
     """Gönderilmiş bir sınavın cevaplarını puanlar ve total_score'u yazar.
 
@@ -218,6 +221,7 @@ def _to_code_result(evaluation: CodeEvaluation) -> CodeResult:
 # ---------------------------------------------------------------------------
 
 
+# ÖZELLİK: Puanlama — Sınavın tüm kâğıtlarını yeniden puanlar (elle verilen puanlara dokunmaz).
 def regrade_exam(exam_id: int) -> int:
     """Sınavın gönderilmiş tüm kâğıtlarını yeniden puanlar. Kaç kâğıt puanlandığını döner.
 
@@ -261,6 +265,7 @@ def ungraded_submission_ids() -> list[int]:
 # Elle puan
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Elle puan — Eğitmenin bir cevaba elle verdiği puanı kaydeder.
 def set_manual_points(answer_id: int, points: float) -> float:
     """Eğitmen bir cevaba elle puan verir. Kâğıdın yeni toplam puanını döner.
 
@@ -279,6 +284,7 @@ def set_manual_points(answer_id: int, points: float) -> float:
         return submission.total_score
 
 
+# ÖZELLİK: Elle puan — Elle verilen puanı kaldırıp otomatik puana döner.
 def clear_manual_points(answer_id: int) -> float:
     """Elle verilen puanı geri alır, otomatik puana döner. Yeni toplamı döner.
 

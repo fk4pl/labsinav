@@ -63,6 +63,7 @@ class CompileResult:
 
 # --- gcc'yi bulma ---
 
+# ÖZELLİK: C derleme — gcc'yi bulur (Windows'ta tools/mingw).
 def find_gcc() -> Path | None:
     """gcc'yi K4 sırasıyla arar: LABSINAV_GCC ortam değişkeni → tools/mingw/bin → PATH."""
     from_env = os.environ.get("LABSINAV_GCC")
@@ -108,6 +109,7 @@ _BANNED_RE = re.compile(
 )
 
 
+# ÖZELLİK: C derleme — Derlemeden önce yasaklı başlık ve fonksiyonları (system, fork vb.) arar.
 def check_banned(code: str) -> list[str]:
     """İzin verilmeyen başlıkları ve yasak kullanımları bulur; Türkçe, satır numaralı mesaj listesi döner
     (boş = sorun yok).
@@ -275,6 +277,7 @@ def remove_dir(path: Path | None) -> None:
 
 # --- Derleme ---
 
+# ÖZELLİK: C derleme — Öğrenci kodunu geçici klasörde gcc ile derler.
 def compile_c(code: str) -> CompileResult:
     """C kodunu derler. Yasak kullanım varsa veya derleme hatası olursa ok=False döner.
 

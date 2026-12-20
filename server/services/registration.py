@@ -60,6 +60,7 @@ def get_join_code(class_id: int) -> str | None:
         return get_class(session, class_id).join_code
 
 
+# ÖZELLİK: Öğrenci kaydı ve kayıt kodu — Sınıf için 8 karakterlik yeni kayıt kodu üretir.
 def generate_join_code(class_id: int) -> str:
     """Sınıfa yeni kod verir (varsa eskisi geçersiz olur) ve kodu döner."""
     for _attempt in range(10):  # 31^8 olasılıkta çakışma neredeyse imkânsız; yine de denenir
@@ -110,6 +111,7 @@ def registration_errors(first_name: str, last_name: str, student_no: str,
     return errors
 
 
+# ÖZELLİK: Öğrenci kaydı ve kayıt kodu — Öğrencinin kayıt koduyla kendi hesabını açmasını sağlar.
 def register_student(first_name: str, last_name: str, student_no: str, join_code: str,
                      password: str, password_again: str) -> int:
     """Öğrenci hesabı oluşturur ve kullanıcı id'sini döner. Kurala uymazsa RegistrationError."""

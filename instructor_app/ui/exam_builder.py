@@ -236,6 +236,7 @@ class ExamBuilderPage(QWidget):
         self.reload(select_id=row.id)
         self.exam_started.emit(row.id)
 
+    # ÖZELLİK: Sınavı yeniden açma — Yeniden aç (ek süre) düğmesi.
     def _reopen(self) -> None:
         """Bitmiş sınavı ek süreyle yeniden açar. Kurallar sunucudadır (exam_session.reopen_exam)."""
         row = self._selected()

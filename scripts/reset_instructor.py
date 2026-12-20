@@ -30,6 +30,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+# ÖZELLİK: Eğitmen şifre kurtarma — Komut satırından eğitmen şifresini sıfırlar.
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     db_path = args.db or default_db_path(args.exe)

@@ -64,6 +64,7 @@ class PlatformNotSupportedError(RuntimeError):
         super().__init__("Kod değerlendirme şu an sadece Windows ve Linux'ta destekleniyor.")
 
 
+# ÖZELLİK: Zaman ve bellek sınırı — Bir çalıştırmanın süre ve bellek sınırları.
 @dataclass(frozen=True)
 class RunLimits:
     time_limit_ms: int = config.DEFAULT_TIME_LIMIT_MS
@@ -135,6 +136,7 @@ def normalize_output(text: str) -> str:
     return "\n".join(lines)
 
 
+# ÖZELLİK: Test çalıştırma — Beklenen ve gerçek çıktıyı (satır sonu farklarını yok sayarak) karşılaştırır.
 def outputs_match(expected: str, actual: str) -> bool:
     """Programın çıktısı beklenen çıktıyla aynı mı? (K5 kuralı: satır sonu boşlukları önemsiz.)"""
     return normalize_output(expected) == normalize_output(actual)
@@ -270,6 +272,7 @@ def _join_io(reader: _OutputReader, writer: threading.Thread, proc: subprocess.P
 
 # --- Linux: en iyi çaba (K5). Hedef platform Windows; bu dal Windows'ta test edilmez. ---
 
+# ÖZELLİK: Zaman ve bellek sınırı — Linux/macOS'ta programı süre ve bellek sınırıyla çalıştırır.
 def _run_posix(exe: Path, data: bytes, limits: RunLimits, cancel: threading.Event | None) -> _RawRun:
     import resource
 
@@ -380,6 +383,7 @@ def run_test(order: int, exe: Path, test: TestCaseSpec, limits: RunLimits,
                        actual_output=outcome.stdout)
 
 
+# ÖZELLİK: Test çalıştırma — Derlenen programı her test girdisiyle çalıştırıp çıktıyı karşılaştırır.
 def run_tests(exe: Path, tests: list[TestCaseSpec], limits: RunLimits,
               cancel: threading.Event | None = None) -> list[TestOutcome]:
     """Testleri sırayla çalıştırır (K5). order 1'den başlar."""

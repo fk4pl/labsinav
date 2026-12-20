@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 _file_lock = threading.Lock()  # iki thread aynı anda yazarsa satırlar birbirine karışmasın
 
 
+# ÖZELLİK: Loglar — Loglanan olay adları.
 class Event:
     """Olay adları. Kodda string yazmak yerine bu sabitleri kullan."""
 
@@ -43,6 +44,7 @@ class Event:
     REGISTERED = "registered"            # öğrenci kendi kaydını oluşturdu
 
 
+# ÖZELLİK: Loglar — Olayı hem logs/events.log dosyasına hem event_logs tablosuna yazar.
 def log_event(
     event: str,
     username: str | None = None,

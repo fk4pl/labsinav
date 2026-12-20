@@ -80,6 +80,7 @@ OFFLINE_EXPIRED_TEXT = (
 KIOSK_REFOCUS_MS = 500
 
 
+# ÖZELLİK: Sunucu keşfi (UDP) — Sunucu aramasını arayüzü dondurmadan ayrı thread'de yapar.
 class DiscoveryThread(QThread):
     """discover_server() bloklayan bir fonksiyon; arayüz donmasın diye ayrı thread'de çalışır.
 
@@ -341,6 +342,7 @@ class StudentWindow(QMainWindow):
             self._password_dialog.deleteLater()
             self._password_dialog = None
 
+    # ÖZELLİK: Çıkış — Çıkış yap düğmesi; sınav ekranındayken çalışmaz.
     def _logout(self) -> None:
         """Güvenli çıkış (sadece sınav yokken): bağlantı kapanır, giriş ekranına dönülür."""
         if self.pages.currentWidget() is self.exam_view:
@@ -449,6 +451,7 @@ class StudentWindow(QMainWindow):
         """Kiosk açık ve sınav sürüyor mu? (kapatma/küçültme engellenir)"""
         return self.kiosk and self.pages.currentWidget() is self.exam_view and self.exam_view.is_active
 
+    # ÖZELLİK: Odak kaybı ve kiosk — Sınav başlayınca pencereyi tam ekran ve en üstte tutar.
     def _enter_kiosk(self) -> None:
         self.showFullScreen()
         self.raise_()
@@ -458,6 +461,7 @@ class StudentWindow(QMainWindow):
         if self.kiosk and self.isFullScreen():
             self.showNormal()
 
+    # ÖZELLİK: Odak kaybı ve kiosk — Pencere odağı kaybedince sunucuya bildirir ve pencereyi geri getirir.
     def _on_focus_lost(self, _exam_id: int) -> None:
         """Öğrenci pencereden çıktı (Alt+Tab vb.). Kiosk'ta pencereyi tekrar öne getirmeye çalış."""
         if self.is_exam_locked():

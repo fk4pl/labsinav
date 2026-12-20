@@ -278,6 +278,7 @@ def list_exams() -> list[ExamChoice]:
         ]
 
 
+# ÖZELLİK: Sınıf bazlı rapor — Sınavın sınıf özetini (ortalama, en yüksek, katılım) hesaplar.
 def exam_summary(exam_id: int) -> ExamSummary:
     with get_session() as session:
         exam = _get_exam(session, exam_id)
@@ -311,6 +312,7 @@ def exam_summary(exam_id: int) -> ExamSummary:
 # Öğrenci listesi ve detay
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Sınıf bazlı rapor — Sınıftaki her öğrencinin sonuç satırını (girmeyenler dahil) döner.
 def student_results(exam_id: int) -> list[StudentResultRow]:
     """Güncel sınıf ve sınav kâğıtlarının birleşimi, öğrenci no sırasıyla."""
     with get_session() as session:
@@ -501,6 +503,7 @@ def _option_stats(question: Question, answers: list[Answer]) -> list[OptionStat]
 # Kod soruları (FİNAL): tek rapor, sınıf özeti, öğrenci karşılaştırma tablosu
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Kod raporu — Bir kod cevabı için test, ölçüm ve puan raporunu hazırlar.
 def code_report(answer_id: int) -> CodeReport | None:
     """Kod cevabının raporu. Cevap henüz değerlendirilmediyse (veya kod sorusu değilse) None."""
     with get_session() as session:
@@ -512,6 +515,7 @@ def code_report(answer_id: int) -> CodeReport | None:
         return _build_report(answer, exam, exam_question.points if exam_question else 0.0)
 
 
+# ÖZELLİK: Sınıf bazlı rapor — Kod sorularının sınıf genelindeki karmaşıklık dağılımı.
 def code_question_stats(exam_id: int) -> list[CodeQuestionStat]:
     """Sınavdaki her kod sorusu için sınıf özeti. Kod sorusu yoksa boş liste.
 

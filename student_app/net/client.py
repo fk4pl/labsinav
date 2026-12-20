@@ -264,6 +264,7 @@ class ServerClient(QObject):
         if self._socket.state() != QAbstractSocket.SocketState.UnconnectedState:
             self._socket.abort()
 
+    # ÖZELLİK: Çıkış — Bağlantıyı kapatır ve kayıtlı giriş bilgisini siler.
     def logout(self) -> None:
         """Öğrenci "Çıkış yap"a bastı: bağlantı kapanır, kayıtlı giriş bilgisi unutulur."""
         self.close()
@@ -277,6 +278,7 @@ class ServerClient(QObject):
         self._connect_timer.start()
         self._socket.open(QUrl(f"ws://{self.host}:{self.port}"))
 
+    # ÖZELLİK: Oturum ve yeniden bağlanma — Bağlantı koparsa bir süre sonra otomatik tekrar bağlanmayı planlar.
     def _schedule_reconnect(self) -> None:
         delay = RECONNECT_DELAYS_SEC[min(self._attempt, len(RECONNECT_DELAYS_SEC) - 1)]
         delay += random.uniform(0, 1)  # 40 öğrenci aynı saniyede saldırmasın

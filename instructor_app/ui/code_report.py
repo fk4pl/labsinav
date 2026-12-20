@@ -193,6 +193,7 @@ def _cell(text: str, tooltip: str | None = None, right: bool = False) -> QTableW
 # Tek cevabın raporu
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Kod raporu — Tek kod cevabının rapor kartını gösterir.
 class CodeReportWidget(QWidget):
     """Bir kod cevabının raporu. code: öğrencinin yazdığı kod (salt okunur gösterilir).
 
@@ -378,6 +379,7 @@ def distribution_color(label: str, expected: str | None) -> str:
     return SUCCESS if gap <= 0 else WARNING_COLOR if gap == 1 else DANGER
 
 
+# ÖZELLİK: Sınıf bazlı rapor — Sonuçlar ekranındaki Kod Analizi sekmesi.
 class CodeAnalysisTab(QWidget):
     """Seçili sınavın kod sorularının sınıf geneli analizi. load(exam_id) ile doldurulur."""
 

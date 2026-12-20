@@ -108,6 +108,7 @@ class DataMenu(QObject):
 
     # --- Yedekten geri yükleme ---
 
+    # ÖZELLİK: Yedek ve geri yükleme — Yedekten geri yükle menüsü; sınav veya bağlı öğrenci varken engellenir.
     def restore(self) -> None:
         reason = self._restore_blocked_reason()
         if reason is not None:

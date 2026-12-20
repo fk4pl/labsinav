@@ -403,6 +403,7 @@ def _is_used_in_started_exam(session: Session, question_id: int) -> bool:
 # Soru yazma
 # ---------------------------------------------------------------------------
 
+# ÖZELLİK: Soru bankası — Yeni soruyu (mcq, classic, code) doğrulayıp kaydeder.
 def create_question(draft: QuestionDraft) -> int:
     """Yeni soru ekler, id'sini döner."""
     _check_valid(draft)
@@ -415,6 +416,7 @@ def create_question(draft: QuestionDraft) -> int:
         return question.id
 
 
+# ÖZELLİK: Soru bankası — Var olan soruyu günceller; başlamış sınavdaki soru değiştirilemez.
 def update_question(question_id: int, draft: QuestionDraft) -> None:
     """Var olan soruyu günceller. Başlamış bir sınavda kullanıldıysa reddeder."""
     _check_valid(draft)
@@ -470,6 +472,7 @@ def _apply_code(question: Question, code: CodeDraft) -> None:
     ]
 
 
+# ÖZELLİK: Soru bankası — Soruyu siler; eski sınavda kullanıldıysa arşivler.
 def delete_question(question_id: int) -> Literal["deleted", "archived"]:
     """Hiçbir sınavda kullanılmadıysa siler; kullanıldıysa arşivler. Ne yapıldığını döner."""
     with write_session() as session:
@@ -526,6 +529,7 @@ def list_categories() -> list[CategoryRow]:
         return [CategoryRow(id=i, name=n, question_count=c) for i, n, c in session.execute(query)]
 
 
+# ÖZELLİK: Kategoriler — Yeni soru kategorisi ekler (aynı ad iki kez olamaz).
 def create_category(name: str) -> int:
     with write_session() as session:
         name = _check_category_name(session, name)
@@ -541,6 +545,7 @@ def rename_category(category_id: int, name: str) -> None:
         category.name = _check_category_name(session, name, exclude_id=category_id)
 
 
+# ÖZELLİK: Kategoriler — Kategoriyi siler.
 def delete_category(category_id: int) -> None:
     """Boş kategoriyi siler. İçinde soru (arşivli olsa bile) varsa reddeder."""
     with write_session() as session:

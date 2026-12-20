@@ -83,6 +83,7 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# ÖZELLİK: Mesaj yönlendirme (HANDLERS) — Her mesajın ortak zarfı: type, id, payload.
 class Envelope(_Model):
     type: str
     id: str | None = None
@@ -180,6 +181,7 @@ class SampleTest(_Model):
     expected_output: str
 
 
+# ÖZELLİK: Cevap anahtarı gizliliği — Öğrenciye giden soru modeli: doğru şık, kabul edilen cevap, gizli test YOK.
 class QuestionForStudent(_Model):
     """Öğrenciye gösterilen soru — cevap anahtarı YOK."""
 
@@ -363,6 +365,7 @@ def make_error(code: str, message: str, msg_id: str | None = None) -> str:
     return encode(MsgType.ERROR, ErrorPayload(code=code, message=message), msg_id)
 
 
+# ÖZELLİK: Mesaj yönlendirme (HANDLERS) — Gelen ham metni doğrulanmış Envelope'a çevirir.
 def decode(raw: str | bytes) -> Envelope:
     """Gelen JSON metnini Envelope'a çevirir. Bozuksa ProtocolError fırlatır."""
     try:

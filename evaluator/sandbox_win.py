@@ -128,6 +128,7 @@ class Job:
     port: int
 
 
+# ÖZELLİK: Zaman ve bellek sınırı — Windows'ta bellek sınırlı Job Object oluşturur.
 def create_job(memory_limit_mb: int) -> Job:
     """Sınırları ayarlanmış yeni bir job oluşturur: bellek sınırı, tek süreç, kapanınca öldür."""
     handle = _k32.CreateJobObjectW(None, None)

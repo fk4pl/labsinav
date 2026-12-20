@@ -47,6 +47,7 @@ class UTCDateTime(TypeDecorator):
         return value.replace(tzinfo=timezone.utc)
 
 
+# ÖZELLİK: Veritabanı tabloları — Tüm SQLAlchemy tablo sınıflarının tabanı; tablolar bu dosyada.
 class Base(DeclarativeBase):
     pass
 

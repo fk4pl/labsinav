@@ -197,6 +197,7 @@ def reset_password(student_id: int) -> None:
         _get_student(session, student_id).password_hash = password_hash
 
 
+# ÖZELLİK: Pasifleştirme — Öğrenci hesabını pasif/etkin yapar; sınavdaki öğrenci pasifleştirilemez.
 def set_active(student_id: int, active: bool) -> None:
     """Öğrenciyi pasifleştirir / etkinleştirir. Devam eden sınavı olan öğrenci pasifleştirilemez.
 

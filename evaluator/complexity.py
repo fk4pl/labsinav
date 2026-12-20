@@ -101,6 +101,7 @@ def log_log_slope(points: list[tuple[int, float]]) -> float | None:
     return sum((x - mean_x) * (y - mean_y) for x, y in usable) / spread
 
 
+# ÖZELLİK: Zaman karmaşıklığı — Ölçüm noktalarına en uygun O(...) sınıfını seçer (zaman ve bellek için ortak).
 def classify(points: list[tuple[int, float]], candidates: list[str]) -> Classification:
     """Geçerli (n, değer) noktalarından en uygun karmaşıklık sınıfını seçer.
 
@@ -120,6 +121,7 @@ def classify(points: list[tuple[int, float]], candidates: list[str]) -> Classifi
     return Classification(chosen, slope, len(usable), None)
 
 
+# ÖZELLİK: Karmaşıklık puanı — Ölçülen ile beklenen karmaşıklığı karşılaştırır: 1, 0,5 veya 0.
 def fit_score(measured: str | None, expected: str, cause: str | None, kind: Kind) -> float:
     """Uygunluk puanı (K8): ölçülen ≤ beklenen → 1, bir sınıf kötü → 0,5, daha kötü → 0.
 
@@ -204,6 +206,7 @@ def _measure_size(exe, input_text: str, n: int, limits: RunLimits, deadline: flo
     }
 
 
+# ÖZELLİK: Zaman karmaşıklığı — Programı büyüyen n değerleriyle çalıştırıp süre ve bellek ölçer.
 def measure(exe, generator: str, sizes: list[int], budget_sec: float,
             memory_limit_mb: int = config.DEFAULT_MEMORY_LIMIT_MB,
             cancel: threading.Event | None = None) -> Measurements:
@@ -289,6 +292,7 @@ def _explain_few_points(m: Measurements, kind: Kind, classification: Classificat
     return result
 
 
+# ÖZELLİK: Yer karmaşıklığı — Zaman veya bellek ölçümlerini ayrı ayrı sınıflandırır (kind = time/space).
 def _analyze_kind(m: Measurements, kind: Kind) -> dict:
     candidates = config.COMPLEXITY_CLASSES if kind == "time" else config.SPACE_COMPLEXITY_CLASSES
     classification = classify(_valid_points(m, kind), candidates)
@@ -298,6 +302,7 @@ def _analyze_kind(m: Measurements, kind: Kind) -> dict:
     return _explain_few_points(m, kind, classification)
 
 
+# ÖZELLİK: Karmaşıklık puanı — Zaman ve bellek uygunluğunu tek sayıya çevirir.
 def combine_fit(time_fit: float | None, space_fit: float | None) -> float | None:
     """Puandaki tek uygunluk (K8): ikisinin ortalaması; bellek puana katılmıyorsa sadece zaman."""
     if not config.SPACE_COMPLEXITY_IN_SCORE:
@@ -315,6 +320,7 @@ def _fit(time_part: dict, space_part: dict, expected_time: str | None, expected_
     return {"time": time_fit, "space": space_fit, "combined": combine_fit(time_fit, space_fit)}
 
 
+# ÖZELLİK: Yer karmaşıklığı — Zaman ve yer karmaşıklığını birlikte yorumlar, uygunluğu hesaplar.
 def analyze_measurements(m: Measurements, expected_time: str | None, expected_space: str | None) -> dict:
     """Ölçümleri yorumlar; measurements_json'un baseline/points/time/space/fit kısımlarını döner (K3).
 

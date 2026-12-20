@@ -322,6 +322,7 @@ class StudentsPage(QWidget):
         if confirmed and self._run(students.reset_password, student.id) is not None:
             QMessageBox.information(self, "Şifre sıfırlandı", f"Yeni şifre: {student.student_no}")
 
+    # ÖZELLİK: Pasifleştirme — Öğrenciler ekranındaki Pasifleştir/Etkinleştir düğmesi.
     def _toggle_active(self) -> None:
         """Seçili öğrenciyi pasifleştirir veya tekrar etkinleştirir."""
         selected = self.selected_students()

@@ -121,6 +121,7 @@ class ExamState:
         self._sent_version = {}
         self._awaiting = {}
 
+    # ÖZELLİK: Yerel yedek — Yerel yedekteki, sunucuya ulaşmamış cevapları geri yükler.
     def merge_backup(self, backup: BackupData) -> int:
         """Yerel yedeği sunucudan gelen cevaplarla birleştirir. Yedekten alınan cevap sayısını döner.
 

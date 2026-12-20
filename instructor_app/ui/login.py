@@ -47,6 +47,7 @@ def _error_label() -> QLabel:
     return label
 
 
+# ÖZELLİK: Giriş ve rol kontrolü — Eğitmen giriş penceresi; sadece eğitmen rolü girebilir.
 class LoginDialog(QDialog):
     """Eğitmen girişi. exec() Accepted dönerse self.user giriş yapan eğitmendir."""
 

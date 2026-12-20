@@ -455,6 +455,7 @@ class ExamView(QWidget):
     def _page_for(self, question_id: int) -> QuestionPage | None:
         return next((p for p in self._pages if p.question.id == question_id), None)
 
+    # ÖZELLİK: Cevap kaydetme — Bekleyen (debounce) cevap kayıtlarını hemen sunucuya yollar.
     def flush_saves(self) -> None:
         """Kaydedilmemiş cevapları hemen gönderir (bağlıysak)."""
         self._save_timer.stop()
