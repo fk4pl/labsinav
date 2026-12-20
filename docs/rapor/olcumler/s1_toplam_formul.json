@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "baseline": {
+    "time_ms": 6.5,
+    "memory_kb": 684
+  },
+  "points": [
+    {
+      "n": 1000000,
+      "time_ms": 6.4,
+      "memory_kb": 692,
+      "status": "ok"
+    },
+    {
+      "n": 2000000,
+      "time_ms": 6.8,
+      "memory_kb": 688,
+      "status": "ok"
+    },
+    {
+      "n": 4000000,
+      "time_ms": 8.0,
+      "memory_kb": 692,
+      "status": "ok"
+    },
+    {
+      "n": 8000000,
+      "time_ms": 6.9,
+      "memory_kb": 688,
+      "status": "ok"
+    },
+    {
+      "n": 16000000,
+      "time_ms": 7.1,
+      "memory_kb": 692,
+      "status": "ok"
+    },
+    {
+      "n": 32000000,
+      "time_ms": 6.6,
+      "memory_kb": 692,
+      "status": "ok"
+    },
+    {
+      "n": 64000000,
+      "time_ms": 7.1,
+      "memory_kb": 696,
+      "status": "ok"
+    },
+    {
+      "n": 128000000,
+      "time_ms": 6.9,
+      "memory_kb": 696,
+      "status": "ok"
+    },
+    {
+      "n": 256000000,
+      "time_ms": 5.9,
+      "memory_kb": 692,
+      "status": "ok"
+    }
+  ],
+  "time": {
+    "complexity": "O(1)",
+    "slope": -0.013578920735903704,
+    "valid_points": 0,
+    "note": null,
+    "cause": null
+  },
+  "space": {
+    "complexity": "O(1)",
+    "slope": 0.0012505038799754697,
+    "valid_points": 0,
+    "note": null,
+    "cause": null
+  },
+  "fit": {
+    "time": 1.0,
+    "space": 1.0,
+    "combined": 1.0
+  }
+}

@@ -13,6 +13,7 @@ yerine konur. os.replace tek adımdır; yazma yarıda kesilse bile eski dosya sa
 Bu modül Qt kullanmaz; pytest ile kolayca test edilir.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -39,22 +40,28 @@ class BackupData:
 
     answers: dict[int, SavedAnswer] = field(default_factory=dict)
     marked: set[int] = field(default_factory=set)
+    sent_answers: dict[int, SavedAnswer] = field(default_factory=dict)
 
 
 class LocalBackup:
-    def __init__(self, directory: Path, username: str, exam_id: int) -> None:
+    def __init__(self, directory: Path, username: str, exam_id: int, identity: str | None = None) -> None:
         self.username = username
         self.exam_id = exam_id
-        self.path = directory / f"{_safe_name(username)}_{exam_id}.json"
+        self.identity = identity
+        suffix = "_" + hashlib.sha256(identity.encode()).hexdigest() if identity else ""
+        self.path = directory / f"{_safe_name(username)}_{exam_id}{suffix}.json"
 
-    def save(self, answers: dict[int, SavedAnswer], marked: set[int]) -> None:
+    def save(self, answers: dict[int, SavedAnswer], marked: set[int],
+             sent_answers: dict[int, SavedAnswer] | None = None) -> None:
         """Yedeği yazar. Disk hatasında OSError fırlar (çağıran yakalar)."""
         data = {
             "version": BACKUP_VERSION,
             "username": self.username,
             "exam_id": self.exam_id,
+            "identity": self.identity,
             "marked": sorted(marked),
             "answers": {str(qid): a.model_dump(mode="json") for qid, a in answers.items()},
+            "sent_answers": {str(qid): a.model_dump(mode="json") for qid, a in (sent_answers or {}).items()},
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = self.path.with_suffix(".json.tmp")
@@ -69,15 +76,22 @@ class LocalBackup:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if data.get("username") != self.username or data.get("exam_id") != self.exam_id:
                 return None
+            if data.get("identity") != self.identity:
+                return None
             answers = {
                 int(qid): SavedAnswer.model_validate(value)
                 for qid, value in data.get("answers", {}).items()
             }
             marked = {int(qid) for qid in data.get("marked", [])}
+            sent_answers = {
+                int(qid): SavedAnswer.model_validate(value)
+                for qid, value in data.get("sent_answers", {}).items()
+            }
         except (OSError, ValueError, TypeError, AttributeError, ValidationError):
             logger.warning("Yerel yedek okunamadı: %s", self.path, exc_info=True)
             return None
-        return BackupData(answers={q: a for q, a in answers.items() if a.updated_at}, marked=marked)
+        return BackupData(answers={q: a for q, a in answers.items() if a.updated_at},
+                          marked=marked, sent_answers=sent_answers)
 
     def delete(self) -> None:
         """Sınav gönderildi: yedeğe artık gerek yok."""

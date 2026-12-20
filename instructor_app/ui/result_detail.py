@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from instructor_app.ui.code_report import CodeReportWidget
 from instructor_app.ui.widgets import format_points, make_error_box, set_monospace, show_errors
 from server.services import grading, results
 from server.services.grading import GradingError
@@ -70,16 +71,29 @@ class AnswerCard(QFrame):
         layout.addLayout(header)
 
         layout.addWidget(plain_label(detail.question_text))
-        layout.addWidget(self._caption("Öğrencinin cevabı:"))
-        layout.addWidget(self._given_widget(detail))
-        layout.addWidget(self._caption("Doğru cevap:"))
-        layout.addWidget(plain_label(detail.expected or "—"))
+        if detail.code_report is not None and not detail.is_blank:
+            self._add_code_report(layout, detail)
+        else:
+            layout.addWidget(self._caption("Öğrencinin cevabı:"))
+            layout.addWidget(self._given_widget(detail))
+            layout.addWidget(self._caption("Doğru cevap:"))
+            layout.addWidget(plain_label(detail.expected or "—"))
 
         if detail.can_edit:
             layout.addLayout(self._build_edit_row(detail))
             self.error_box = make_error_box()
             layout.addWidget(self.error_box)
         self.set_detail(detail)
+
+    @staticmethod
+    def _add_code_report(layout: QVBoxLayout, detail: AnswerDetail) -> None:
+        """Kod sorusu: tek rapor (derleme, testler, karmaşıklık, puan dökümü, kod)."""
+        assert detail.code_report is not None
+        layout.addWidget(CodeReportWidget(detail.code_report, detail.given))
+        if detail.is_manual:   # rapor otomatik değerlendirmeye ait; puanı eğitmen değiştirmiş
+            note = QLabel("Bu cevabın puanı elle verildi; yukarıdaki döküm otomatik değerlendirmeye aittir.")
+            note.setObjectName("subtitle")
+            layout.addWidget(note)
 
     @staticmethod
     def _caption(text: str) -> QLabel:

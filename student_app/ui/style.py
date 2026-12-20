@@ -59,6 +59,33 @@ QPlainTextEdit#codeEditor {{
     font-family: "Consolas", "DejaVu Sans Mono", monospace;
 }}
 
+/* Kod sorusu: Derle ve Test Et paneli, örnek testler */
+QPlainTextEdit#sampleBox, QPlainTextEdit#compileError {{
+    font-family: {theme.MONO_FONT_FAMILY};
+    background: {theme.SURFACE};
+    border: 1px solid {theme.BORDER};
+    border-radius: 6px;
+}}
+QPlainTextEdit#compileError {{
+    border: 2px solid {theme.DANGER};
+}}
+QLabel#runLine {{
+    font-weight: 600;
+}}
+QLabel#runLine[level="ok"] {{ color: {theme.SUCCESS}; }}
+QLabel#runLine[level="warning"] {{ color: {WARNING}; }}
+QLabel#runLine[level="danger"] {{ color: {theme.DANGER}; }}
+QLabel#runLine[level="busy"] {{ color: {theme.MUTED}; }}
+QLabel#runNote {{
+    color: {theme.MUTED};
+}}
+QLabel#runNote[level="danger"] {{ color: {theme.DANGER}; }}
+QLabel#sampleTitle {{
+    font-size: 13px;
+    font-weight: 600;
+    color: {theme.MUTED};
+}}
+
 QPushButton#questionNumber {{
     min-width: 36px;
     max-width: 36px;

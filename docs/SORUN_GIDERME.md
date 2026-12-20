@@ -9,6 +9,9 @@ Sık karşılaşılan sorunlar ve çözümleri. Sorun burada yoksa log dosyalar�
 - [Misafir WiFi / istemci izolasyonu](#misafir-wifi--istemci-izolasyonu)
 - [SmartScreen: "Windows bilgisayarınızı korudu"](#smartscreen-windows-bilgisayarınızı-korudu)
 - [Antivirüs uyarısı](#antivirüs-uyarısı)
+- ["Sunucuda C derleyicisi bulunamadı" (kod soruları)](#sunucuda-c-derleyicisi-bulunamadı-kod-soruları)
+- [Kod çalıştırma çok yavaş](#kod-çalıştırma-çok-yavaş)
+- [Antivirüs derlenen programı engelliyor](#antivirüs-derlenen-programı-engelliyor)
 - [Log ve veri dosyaları nerede?](#log-ve-veri-dosyaları-nerede)
 
 ---
@@ -144,6 +147,57 @@ kutusunu işaretleyip **Tamam** derseniz uyarı hiç çıkmayabilir.
 3. Gerekirse LabSınav klasörünü dışlamalara ekleyin: **Virüs ve tehdit koruması ayarları** →
    **Dışlamalar** → **Dışlama ekle** → Klasör.
 4. Okul bilgisayarlarında kurumsal antivirüs varsa bilgi işlem biriminden klasör için istisna isteyin.
+
+---
+
+## "Sunucuda C derleyicisi bulunamadı" (kod soruları)
+
+**Belirti:** Öğrenci "Derle ve Test Et"e basınca "Sunucuda C derleyicisi bulunamadı, eğitmene haber verin." görür;
+kod cevapları puanlanmaz (puan boş kalır).
+
+**Sebep:** Eğitmen bilgisayarında `gcc` yok ya da LabSınav bulamıyor. (Öğrenci bilgisayarında gcc gerekmez.)
+
+**Çözüm** (sunucunun aradığı sıra):
+
+1. `gcc --version` komutu çalışıyor mu? Çalışmıyorsa taşınabilir MinGW-w64'ü indirip
+   `tools/mingw/` altına açın (`tools/mingw/bin/gcc.exe` olmalı) ya da MinGW'yi kurup `bin` klasörünü `PATH`'e ekleyin.
+2. Başka bir yerdeyse: `$env:LABSINAV_GCC = "C:\yol\bin\gcc.exe"` yazıp eğitmen uygulamasını **aynı terminalden** açın.
+3. Eğitmen uygulamasını yeniden başlatın. Puansız kalan kod cevapları açılışta tekrar puanlanır.
+
+---
+
+## Kod çalıştırma çok yavaş
+
+**Belirti:** "Derle ve Test Et" birkaç saniyeden uzun sürüyor, "Sunucu yoğun, biraz sonra tekrar deneyin"
+çıkıyor veya "Karmaşıklığı Ölç" dakikalarca bekliyor.
+
+**Sebepler ve çözümler:**
+
+- **Antivirüs/Defender her derlenen programı tarıyor** (ilk çalıştırma çok yavaşsa): bir sonraki bölüme bakın.
+- **Eğitmen bilgisayarı zayıf:** çok öğrenci aynı anda derliyor. `python -m scripts.fake_students -n 40` ile
+  önceden deneyin; `run_result` p95 15 sn'yi aşıyorsa `shared/config.py`'de `RUN_COOLDOWN_SEC`'i artırın (3 → 5).
+- **Ölçüm kuyruğu uzun** (bekleme > 3 dk): `MEASURE_COOLDOWN_SEC`'i 60'a, `STUDENT_MEASURE_BUDGET_SEC`'i 5'e düşürün;
+  son çare `STUDENT_MEASURE_ENABLED = False` (öğrenci ölçemez ama puanlama yine ölçer).
+- **Başka ağır programlar açık:** ölçüm süreyi duvar saatiyle yaptığı için eğitmen bilgisayarında sınav sırasında
+  başka ağır iş çalıştırmayın (ölçüm yanlış sınıf verebilir).
+- Puanlama sınav sonrası kâğıt kâğıt yapılır; 40 kâğıt için birkaç dakika sürebilir.
+
+---
+
+## Antivirüs derlenen programı engelliyor
+
+**Belirti:** Derleme "No such file", "Erişim engellendi" ile bitiyor ya da ilk çalıştırma çok yavaş;
+Windows Güvenliği "tehdit engellendi" bildirimi gösteriyor (öğrencinin derlediği `prog.exe` yeni ve imzasız olduğu için).
+
+**Çözüm** (sadece eğitmen bilgisayarında):
+
+1. Windows Güvenliği → **Virüs ve tehdit koruması** → **Koruma geçmişi**: engellenen öğeye **"İzin ver"**.
+2. **Dışlamalar** → **Dışlama ekle** → Klasör: derleme klasörü. Bu klasör ASCII yollu geçici klasördür:
+   `%TEMP%\labsinav` (yolu Türkçe karakter içeriyorsa `C:\LabSinavTmp`); bütün `%TEMP%`'i eklemeyin. Ayrıca `tools\mingw` klasörünü ekleyin.
+3. Kurumsal antivirüs varsa bilgi işlem biriminden aynı klasörler için istisna isteyin.
+4. Sınavdan önce bir kez "Derle ve Test Et" deneyin; ilk çalıştırma ısınma yüzünden yavaş olabilir.
+
+Dışlamayı **sadece sınav yapılan eğitmen bilgisayarına** ekleyin; öğrenci kodu bu klasörde çalışır.
 
 ---
 

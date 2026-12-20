@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QSpinBox,
     QSplitter,
-    QStyledItemDelegate,
     QTableView,
     QTableWidget,
     QTableWidgetItem,
@@ -34,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from instructor_app.ui.question_bank import ROW_ROLE, SORT_ROLE, QuestionFilterModel
-from instructor_app.ui.widgets import format_points, make_button, make_error_box, show_errors
+from instructor_app.ui.widgets import PaddedDelegate, format_points, make_button, make_error_box, show_errors
 from server.services import exam_admin, question_bank
 from server.services.exam_admin import (
     MAX_DURATION_MINUTES,
@@ -47,6 +46,7 @@ from server.services.question_bank import TYPE_LABELS, QuestionRow, clamp_points
 from shared import config
 
 DEFAULT_DURATION = 40
+DEFAULT_TEST_WEIGHT = 70  # yüzde
 
 BANK_COLUMNS = ["No", "Tür", "Kategori", "Soru", "Puan"]
 BANK_TEXT_COLUMN = 3
@@ -101,7 +101,7 @@ def _bank_items(row: QuestionRow) -> list[QStandardItem]:
 # Puan hücresi düzenleyicisi
 # ---------------------------------------------------------------------------
 
-class PointsDelegate(QStyledItemDelegate):
+class PointsDelegate(PaddedDelegate):
     """Puan hücresine çift tıklayınca sayı kutusu açar; puanı '2,5' biçiminde gösterir."""
 
     def createEditor(self, parent: QWidget, option, index: QModelIndex) -> QWidget:
@@ -205,7 +205,7 @@ class ExamEditorDialog(QDialog):
 
     # --- Kurulum ---
 
-    def _build_header(self) -> QHBoxLayout:
+    def _build_header(self) -> QVBoxLayout:
         self.title_input = QLineEdit()
         self.title_input.setPlaceholderText("ör. C Programlama — Vize")
         self.title_input.setMaxLength(exam_admin.MAX_TITLE_LENGTH)
@@ -227,7 +227,30 @@ class ExamEditorDialog(QDialog):
         row.addWidget(self.class_combo)
         row.addWidget(QLabel("Süre:"))
         row.addWidget(self.duration_spin)
-        return row
+
+        # Kod sorularında puan dağılımı: tek kutu (test %), karmaşıklık = 100 - test
+        self.weight_spin = QSpinBox()
+        self.weight_spin.setRange(0, 100)
+        self.weight_spin.setSingleStep(5)
+        self.weight_spin.setSuffix(" %")
+        self.weight_spin.setValue(DEFAULT_TEST_WEIGHT)
+        self.weight_spin.valueChanged.connect(self._update_weight_label)
+        self.complexity_weight_label = QLabel()
+        weight_row = QHBoxLayout()
+        weight_row.addWidget(QLabel("Kod sorularında puan:  Test"))
+        weight_row.addWidget(self.weight_spin)
+        weight_row.addWidget(QLabel("—  Karmaşıklık"))
+        weight_row.addWidget(self.complexity_weight_label)
+        weight_row.addStretch()
+        self._update_weight_label()
+
+        layout = QVBoxLayout()
+        layout.addLayout(row)
+        layout.addLayout(weight_row)
+        return layout
+
+    def _update_weight_label(self, *_) -> None:
+        self.complexity_weight_label.setText(f"{100 - self.weight_spin.value()} %")
 
     def _build_bank_panel(self) -> QWidget:
         self.bank_model = QStandardItemModel(0, len(BANK_COLUMNS))
@@ -343,6 +366,7 @@ class ExamEditorDialog(QDialog):
             self.title_input.setText(detail.row.title)
             self.class_combo.setCurrentIndex(max(0, self.class_combo.findData(detail.row.class_id)))
             self.duration_spin.setValue(detail.row.duration_minutes)
+            self.weight_spin.setValue(round(detail.row.weight_tests * 100))
             for question in detail.questions:
                 self._append_question(
                     question.question_id, question.type, question.text_preview, question.points
@@ -353,7 +377,7 @@ class ExamEditorDialog(QDialog):
     def _apply_read_only(self) -> None:
         if not self.read_only:
             return
-        for widget in (self.title_input, self.class_combo, self.duration_spin):
+        for widget in (self.title_input, self.class_combo, self.duration_spin, self.weight_spin):
             widget.setEnabled(False)
         for button in (self.remove_button, self.up_button, self.down_button,
                        self.random_button, self.save_button):
@@ -501,6 +525,8 @@ class ExamEditorDialog(QDialog):
             title=self.title_input.text(),
             class_id=self.class_combo.currentData(),
             duration_minutes=self.duration_spin.value(),
+            weight_tests=self.weight_spin.value() / 100,
+            weight_complexity=(100 - self.weight_spin.value()) / 100,
             questions=[
                 ExamQuestionDraft(qid, points)
                 for qid, points in zip(self.question_ids(), self.points())
@@ -544,6 +570,7 @@ def _setup_table(table: QTableView, stretch_column: int) -> None:
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setAlternatingRowColors(True)
     table.setWordWrap(False)
+    table.setItemDelegate(PaddedDelegate(table))
     table.verticalHeader().hide()
     header = table.horizontalHeader()
     header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)

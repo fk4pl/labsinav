@@ -40,18 +40,19 @@ from PySide6.QtWidgets import (
 )
 
 from instructor_app.server_bridge import ServerBridge
-from instructor_app.ui.widgets import format_local, make_button
+from instructor_app.ui.widgets import PaddedDelegate, format_local, make_button
 from server.db.models import utcnow
 from server.net.ws_server import ConnectedStudent, WsServer
 from server.services import exam_admin
 from server.services.exam_admin import ExamAdminError, LiveSnapshot, LiveStudentRow
 from server.services.exam_session import ExamSessionError
-from shared.theme import DANGER, MUTED, PRIMARY, SUCCESS, TEXT
+from shared.theme import DANGER, MUTED, PRIMARY, SUCCESS, TEXT, ask_yes_no
 
 logger = logging.getLogger(__name__)
 
 WARNING_COLOR = "#d97706"   # turuncu
 LOW_TIME_SECONDS = 5 * 60   # son 5 dakikada geri sayım kırmızı olur
+STATUS_COLUMN_WIDTH = 125
 UPDATE_INTERVAL_MS = 250    # tablo en fazla bu aralıkla yenilenir (toplu güncelleme)
 
 OFFLINE, CONNECTED, IN_EXAM, SUBMITTED = "offline", "connected", "in_exam", "submitted"
@@ -192,6 +193,7 @@ class LivePanelPage(QWidget):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
+        self.table.setItemDelegate(PaddedDelegate(self.table))
         self.table.verticalHeader().hide()
         self._set_column_modes()
         return self.table
@@ -200,6 +202,9 @@ class LivePanelPage(QWidget):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
+        # Rozet hücrenin içinde ayrı bir etikettir; genişliği otomatik hesapta eksik kalıp yazı kesiliyordu.
+        header.setSectionResizeMode(COL_STATUS, QHeaderView.ResizeMode.Fixed)
+        header.resizeSection(COL_STATUS, STATUS_COLUMN_WIDTH)
 
     # --- Sınav seçimi ---
 
@@ -389,13 +394,12 @@ class LivePanelPage(QWidget):
     def _stop(self) -> None:
         if self.snapshot is None:
             return
-        answer = QMessageBox.question(
+        confirmed = ask_yes_no(
             self, "Sınavı bitir",
             f"“{self.snapshot.title}” sınavı şimdi bitirilsin mi?\n\n"
             "Göndermemiş öğrencilerin kayıtlı cevapları otomatik gönderilecek. Bu işlem geri alınamaz.",
-            defaultButton=QMessageBox.StandardButton.No,
         )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not confirmed:
             return
         try:
             self.server.stop_exam(self.snapshot.exam_id)

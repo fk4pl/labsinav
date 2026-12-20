@@ -28,7 +28,7 @@ class QuestionPreviewDialog(QDialog):
     def __init__(self, question: QuestionForStudent, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Soru önizleme (öğrenci görünümü)")
-        self.resize(640, 480)
+        self.resize(680, 640)
 
         card = QFrame()
         card.setObjectName("card")
@@ -53,6 +53,9 @@ class QuestionPreviewDialog(QDialog):
             answer_box.setPlaceholderText("Cevabınızı buraya yazın…")
             answer_box.setMaximumHeight(90)
             card_layout.addWidget(answer_box)
+
+        elif question.type == "code":
+            card_layout.addWidget(self._build_code_part(question))
 
         self.mono_check = QCheckBox("Soru metnini eşit genişlikli yazı tipiyle göster")
         self.mono_check.toggled.connect(self._set_monospace)
@@ -82,6 +85,29 @@ class QuestionPreviewDialog(QDialog):
             radio = QRadioButton(f"{letter})  {option.text}")
             group.addButton(radio)
             layout.addWidget(radio)
+        return box
+
+    def _build_code_part(self, question: QuestionForStudent) -> QWidget:
+        """Başlangıç kodu ve görünür testler ("Örnek girdi / Örnek çıktı")."""
+        box = QWidget()
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        starter = QPlainTextEdit(question.starter_code or "")
+        starter.setReadOnly(True)
+        starter.setMaximumHeight(130)
+        set_monospace(starter, True)
+        layout.addWidget(QLabel("Başlangıç kodu:"))
+        layout.addWidget(starter)
+        for number, sample in enumerate(question.sample_tests, start=1):
+            layout.addWidget(QLabel(f"Örnek {number} — Örnek girdi / Örnek çıktı:"))
+            row = QHBoxLayout()
+            for text in (sample.input, sample.expected_output):
+                view = QPlainTextEdit(text)
+                view.setReadOnly(True)
+                view.setMaximumHeight(60)
+                set_monospace(view, True)
+                row.addWidget(view)
+            layout.addLayout(row)
         return box
 
     def _set_monospace(self, enabled: bool) -> None:

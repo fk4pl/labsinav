@@ -18,6 +18,10 @@ class ServerBridge(QObject):
     exam_finished = Signal(int, str)            # exam_id, reason ("time_up" | "instructor_stopped")
     focus_lost = Signal(object, int)            # ConnectedStudent, exam_id
 
+    # Sunucu bunu açılırken, ana pencere oluşmadan ÖNCE bildirir; o anda Signal'i dinleyen kimse
+    # olmazdı. Bu yüzden burada saklanır, ana pencere açılırken okur.
+    evaluator_missing = False
+
     def on_student_connected(self, student: ConnectedStudent) -> None:
         self.student_connected.emit(student)
 
@@ -35,3 +39,6 @@ class ServerBridge(QObject):
 
     def on_focus_lost(self, student: ConnectedStudent, exam_id: int) -> None:
         self.focus_lost.emit(student, exam_id)
+
+    def on_evaluator_missing(self) -> None:
+        self.evaluator_missing = True

@@ -4,6 +4,8 @@ Bu ekran ağdan habersizdir. Sunucuya bir şey yollamak istediğinde sinyal yaya
     save_requested(SaveAnswerRequest)   -> cevabı kaydet
     submit_requested(int)               -> sınavı bitir (exam_id)
     focus_lost(int)                     -> öğrenci pencereden çıktı (exam_id)
+    run_requested(int, int, str)        -> kodu derle ve test et (exam_id, soru id, kod)
+    measure_requested(int, int, str)    -> kodun karmaşıklığını ölç
     expired_offline()                   -> süre doldu ama sunucuya ulaşılamıyor (kiosk kilidi kalkmalı)
 student_app/main.py bu sinyalleri gerçek sunucuya (veya --demo'da sahte sunucuya) bağlar.
 
@@ -11,8 +13,8 @@ Yerel yedek: her cevap değişikliğinde cevaplar bilgisayara da yazılır (loca
 Uygulama çöküp tekrar açılınca, sunucudan gelen exam_start ile yedek birleştirilir.
 Sınav gönderilince (finish) yedek silinir.
 
-Otomatik kayıt (debounce): her değişiklikte 2 sn'lik zamanlayıcı baştan başlar. Öğrenci
-2 sn yazmayı bırakınca o ana kadar değişen tüm cevaplar tek seferde gönderilir.
+Otomatik kayıt: ilk değişiklikten sonra en fazla 2 sn beklenir. Son saniyelerde
+cevap hemen gönderilir. Son sürümün onayı alınana kadar teslim bekletilir.
 Soru değiştirince ve "Sınavı Bitir"e basınca beklemeden gönderilir.
 """
 
@@ -34,12 +36,22 @@ from PySide6.QtWidgets import (
 )
 
 from shared import config
-from shared.protocol import ExamStart, SaveAnswerRequest, SaveOk, UserInfo
+from shared.protocol import (
+    ErrorCode,
+    ExamStart,
+    MeasureResult,
+    MsgType,
+    RunResult,
+    SaveAnswerRequest,
+    SaveOk,
+    UserInfo,
+)
 from student_app.exam_state import ExamState
 from student_app.local_backup import LocalBackup
 from student_app.net.client import ConnectionState
 from student_app.net.server_clock import ServerClock
 from student_app.ui.exam_widgets import QuestionGrid, QuestionPage, TopBar, set_level
+from student_app.ui.run_panel import MEASURE_TIMEOUT_TEXT, RUN_TIMEOUT_TEXT
 
 COUNTDOWN_TICK_MS = 250
 BANNER_MS = 8000
@@ -56,6 +68,8 @@ class ExamView(QWidget):
     save_requested = Signal(object)  # SaveAnswerRequest
     submit_requested = Signal(int)
     focus_lost = Signal(int)
+    run_requested = Signal(int, int, str)
+    measure_requested = Signal(int, int, str)
     expired_offline = Signal()
     zoom_in_requested = Signal()
     zoom_out_requested = Signal()
@@ -67,6 +81,7 @@ class ExamView(QWidget):
         self.clock = clock
         self._backup_dir = backup_dir
         self._backup: LocalBackup | None = None
+        self._identity: str | None = None
         self._backup_error_shown = False
         self._expired_offline = False   # süre sunucusuz doldu: yedek silinmez, kayıt gönderilmez
         self.state = ExamState()
@@ -76,6 +91,12 @@ class ExamView(QWidget):
         self._online = False
         self._locked = False         # süre doldu / gönderiliyor: cevaplar değiştirilemez
         self._submitting = False
+        self._submit_sent = False
+        self._awaiting_start = False
+        self._allow_expiry_fallback = False
+        self._backup_current = False
+        self._save_failed = False
+        self._measure_disabled = False  # sunucu MEASURE_DISABLED dedi: Karmaşıklığı Ölç gizli
         self._warned: set[int] = set()
 
         self._build_ui()
@@ -183,8 +204,14 @@ class ExamView(QWidget):
     def backup_path(self) -> Path | None:
         return self._backup.path if self._backup else None
 
-    def load_exam(self, start: ExamStart, user: UserInfo | None) -> None:
+    def load_exam(self, start: ExamStart, user: UserInfo | None, identity: str | None = None) -> None:
         """exam_start geldi. Aynı sınav tekrar geldiyse ekran yeniden kurulmaz, sadece cevaplar yenilenir."""
+        if (identity == self._identity and self.exam_id == start.exam.id
+                and self.is_active and not self._awaiting_start):
+            return  # aynı oturum için tekrar gelen dağıtım bekleyen kayıtları sıfırlamasın
+        if identity != self._identity:
+            self.reset()
+        self._identity = identity
         same_exam = self.state.load(start)
         self.top_bar.show_exam(start.exam.title, user)
         if not same_exam:
@@ -192,10 +219,13 @@ class ExamView(QWidget):
             self._current = 0
             self._open_backup(start.exam.id, user)
         self._expired_offline = False
+        self._awaiting_start = False
+        self._save_failed = False
         self._show_saved_answers()
         self._save_backup()
         self._locked = False
         self._submitting = False
+        self._submit_sent = False
         self.finish_button.setEnabled(True)
         self._set_locked_editors(False)
         self._set_end_time(start.ends_at)
@@ -213,6 +243,9 @@ class ExamView(QWidget):
 
     def set_connection_state(self, state: str) -> None:
         self._online = state == ConnectionState.CONNECTED
+        for page in self._pages:
+            if page.run_panel is not None:
+                page.run_panel.set_online(self._online)
         self.offline_banner.setVisible(not self._online)
         if state == ConnectionState.CONNECTED:
             set_level(self.top_bar.connection_label, "● Bağlı", "ok")
@@ -222,22 +255,31 @@ class ExamView(QWidget):
         else:
             self.state.forget_sent()
             set_level(self.top_bar.connection_label, "● Bağlantı yok", "danger")
-        if self._online:
+        if not self._online:
+            self._submitting = self._submit_sent = False
+        if self._online and not self._awaiting_start and self.is_active:
             self.flush_saves()
         self._refresh_save_status()
 
     def on_save_ok(self, reply: SaveOk) -> None:
+        if not self.is_active or self._awaiting_start:
+            return
         self.state.mark_saved(reply.question_id)
         self._refresh_save_status()
+        self.flush_saves()
+        self._submit_if_saved()
 
     def on_request_failed(self, request_type: str, message: str) -> None:
         """Sunucu bir isteği reddetti (sınavı bitiren hatalar dışında)."""
-        self.state.forget_sent()  # bir sonraki kayıtta tekrar denenecek
-        if request_type == "submit":
-            self._submitting = False
-            self._locked = False
-            self._set_locked_editors(False)
-            self.finish_button.setEnabled(True)
+        self.state.forget_sent()  # tek bekleyen kayıt reddedildi; tekrar denenebilir
+        if request_type == MsgType.SAVE_ANSWER:
+            self._save_failed = True
+        if self._submitting or request_type == "submit":
+            self._submitting = self._submit_sent = False
+            if self._ends_at is not None and self.clock.seconds_until(self._ends_at) > 0:
+                self._locked = False
+                self._set_locked_editors(False)
+                self.finish_button.setEnabled(True)
         self.show_banner(f"İşlem tamamlanamadı: {message}", "danger")
         self._refresh_save_status()
 
@@ -248,13 +290,15 @@ class ExamView(QWidget):
         self._locked = True
         self._set_locked_editors(True)
 
-    def finish(self) -> None:
+    def finish(self, confirmed: bool = True) -> None:
         """Sınav sunucuda gönderildi: durdur ve yerel yedeği sil.
 
         Süre sunucuya ulaşılamadan dolduysa yedek SİLİNMEZ: içinde sunucuya gitmemiş cevap olabilir.
         """
+        if self.state.dirty and not self._backup_current:
+            self._save_backup()
         self.stop()
-        if self._backup is not None and not self._expired_offline:
+        if confirmed and self._backup is not None and not self._expired_offline and not self.state.dirty:
             self._backup.delete()
 
     def reset(self) -> None:
@@ -262,6 +306,7 @@ class ExamView(QWidget):
         self.stop()
         self.state = ExamState()
         self._backup = None
+        self._backup_current = False
         self._expired_offline = False
         self._build_pages()
 
@@ -283,6 +328,12 @@ class ExamView(QWidget):
         for number, question in enumerate(questions, start=1):
             page = QuestionPage(question, number, len(questions))
             page.answer_changed.connect(self._on_answer_changed)
+            if page.run_panel is not None:
+                page.run_panel.set_online(self._online)
+                if self._measure_disabled:
+                    page.run_panel.disable_measure()
+                page.run_requested.connect(self._on_run_requested)
+                page.measure_requested.connect(self._on_measure_requested)
             self.question_stack.addWidget(page)
             self._pages.append(page)
         self.grid.build(len(questions))
@@ -347,7 +398,59 @@ class ExamView(QWidget):
         self._save_backup()
         self._refresh_grid()
         self._refresh_save_status()
-        self._save_timer.start()  # her değişiklikte 2 sn baştan başlar (debounce)
+        if self._ends_at and self.clock.seconds_until(self._ends_at) <= 5:
+            self.flush_saves()
+        elif not self._save_timer.isActive():
+            self._save_timer.start()
+
+    # ------------------------------------------------------------------
+    # Kod çalıştırma (Derle ve Test Et / Karmaşıklığı Ölç)
+    # ------------------------------------------------------------------
+
+    def _on_run_requested(self, question_id: int, code: str) -> None:
+        if self.state.exam is not None:
+            self.run_requested.emit(self.state.exam.id, question_id, code)
+
+    def _on_measure_requested(self, question_id: int, code: str) -> None:
+        if self.state.exam is not None:
+            self.measure_requested.emit(self.state.exam.id, question_id, code)
+
+    def on_run_result(self, result: RunResult) -> None:
+        panel = self._panel_for(result.question_id)
+        if panel is not None:
+            panel.show_run_result(result)
+
+    def on_measure_result(self, result: MeasureResult) -> None:
+        panel = self._panel_for(result.question_id)
+        if panel is not None:
+            panel.show_measure_result(result)
+
+    def on_code_timeout(self, request_type: str, question_id: int) -> None:
+        panel = self._panel_for(question_id)
+        if panel is None:
+            return
+        if request_type == MsgType.RUN_CODE:
+            panel.show_run_message(RUN_TIMEOUT_TEXT, "warning")
+        else:
+            panel.show_measure_message(MEASURE_TIMEOUT_TEXT, "warning")
+
+    def on_code_error(self, request_type: str, question_id: int, code: str, message: str) -> None:
+        """run_code / measure_code hatası: mesaj sadece o sorunun panelinde gösterilir."""
+        panel = self._panel_for(question_id)
+        if panel is not None:
+            if request_type == MsgType.MEASURE_CODE:
+                panel.show_measure_message(message, "danger")
+            else:
+                panel.show_run_message(message, "danger")
+        if code == ErrorCode.MEASURE_DISABLED:
+            self._measure_disabled = True
+            for page in self._pages:
+                if page.run_panel is not None:
+                    page.run_panel.disable_measure()
+
+    def _panel_for(self, question_id: int):  # noqa: ANN202 — RunPanel | None
+        page = self._page_for(question_id)
+        return page.run_panel if page is not None else None
 
     def _page_for(self, question_id: int) -> QuestionPage | None:
         return next((p for p in self._pages if p.question.id == question_id), None)
@@ -355,9 +458,11 @@ class ExamView(QWidget):
     def flush_saves(self) -> None:
         """Kaydedilmemiş cevapları hemen gönderir (bağlıysak)."""
         self._save_timer.stop()
-        if not self._online or self.state.exam is None or self._expired_offline:
+        if not self._online or self.state.exam is None or self._expired_offline or self._awaiting_start:
             return
-        for qid in self.state.take_unsent():
+        for qid in self.state.take_unsent(single=True):
+            self._save_failed = False
+            self._save_backup()  # geç onaylanabilecek eski sürümü de yedeğe yaz
             answer = self.state.answer_for(qid)
             assert answer is not None
             self.save_requested.emit(SaveAnswerRequest(
@@ -376,26 +481,43 @@ class ExamView(QWidget):
         self._backup = None
         if self._backup_dir is None or user is None:
             return
-        self._backup = LocalBackup(self._backup_dir, user.username, exam_id)
+        self._backup = LocalBackup(self._backup_dir, user.username, exam_id, self._identity)
         data = self._backup.load()
         if data is not None and self.state.merge_backup(data) > 0:
             self.show_banner("Kaldığın yerden devam ediyorsun: bilgisayardaki yedekten cevapların geri yüklendi.")
+        elif self._identity and LocalBackup(self._backup_dir, user.username, exam_id).path.exists():
+            self.show_banner("Eski yedeğin sınav kimliği doğrulanamadı. Yedek korundu; eğitmenine haber ver.", "warning")
 
     def _save_backup(self) -> None:
+        self._backup_current = False
         if self._backup is None or self._expired_offline:
             return
         try:
-            self._backup.save(self.state.answers, self.state.marked)
+            self._backup.save(self.state.answers, self.state.marked, self.state.sent_answers)
+            self._backup_current = True
+            self._backup_error_shown = False
         except OSError:
             logger.warning("Yerel yedek yazılamadı: %s", self._backup.path, exc_info=True)
             if not self._backup_error_shown:
                 self._backup_error_shown = True
                 self.show_banner("Uyarı: cevaplar bu bilgisayara yedeklenemedi. Sınav devam ediyor.", "warning")
 
+    def backup_message(self) -> str:
+        if self._backup_current and self.backup_path is not None:
+            return f"Yedek dosyası: {self.backup_path}"
+        return "Son cevapların yerel yedeği doğrulanamadı. Pencereyi kapatmadan eğitmenine haber ver."
+
     def _refresh_save_status(self) -> None:
         label = self.top_bar.save_label
-        if self.state.dirty and not self._online:
-            set_level(label, "Kaydedilemedi — cevapların bu bilgisayarda duruyor", "warning")
+        offline_text = OFFLINE_TEXT if self._backup_current else "Bağlantı koptu. Yerel yedek güncel olmayabilir."
+        self.offline_banner.setText(offline_text)
+        if self.state.dirty and not self._backup_current and self._backup is not None:
+            set_level(label, "Yerel yedek güncel değil — eğitmenine haber ver", "danger")
+        elif self.state.dirty and not self._online:
+            text = "Kaydedilemedi — cevapların bu bilgisayarda duruyor" if self._backup_current else "Kaydedilemedi — yerel yedek yok"
+            set_level(label, text, "warning")
+        elif self.state.dirty and self._save_failed:
+            set_level(label, "Kayıt başarısız — tekrar dene", "warning")
         elif self.state.dirty:
             set_level(label, "Kaydediliyor…", "busy")
         elif self.state.answers:
@@ -429,11 +551,14 @@ class ExamView(QWidget):
                 self._warn(threshold)
         if remaining <= 0 and not self._locked:
             self._on_time_up()
-        if remaining <= -OFFLINE_EXPIRY_GRACE_SEC and not self._online:
+        if remaining <= -OFFLINE_EXPIRY_GRACE_SEC and (not self._online or self._awaiting_start or self._allow_expiry_fallback):
             self._expire_offline()
 
     def _expire_offline(self) -> None:
         """Süre doldu, payı da geçti ama sunucu yok (çöktü/kapandı). Öğrenci kilitli kalmasın."""
+        if self.state.dirty and not self._backup_current:
+            self._save_backup()
+            self._refresh_save_status()
         self.stop()
         self._expired_offline = True
         self.expired_offline.emit()
@@ -457,24 +582,33 @@ class ExamView(QWidget):
     # ------------------------------------------------------------------
 
     def _on_finish_clicked(self) -> None:
-        if self.state.exam is None or self._submitting:
+        if self.state.exam is None or self._submitting or self._awaiting_start or self._locked:
             return
         if not self._online:
             QMessageBox.warning(
                 self, "Bağlantı yok",
                 "Sunucuya bağlı değilsin. Bağlantı geri gelince tekrar dene.\n"
-                "Cevapların bu bilgisayarda duruyor.",
+                + self.backup_message(),
             )
             return
         if not self._confirm_finish():
             return
-        self.flush_saves()  # önce bekleyen cevaplar; WebSocket mesaj sırasını korur
+        if not self.is_active or self._locked or not self._online:
+            return
         self._submitting = True
+        self._submit_sent = False
         self._locked = True
         self._set_locked_editors(True)
         self.finish_button.setEnabled(False)
         self.show_banner("Sınavın gönderiliyor…", "info")
-        self.submit_requested.emit(self.state.exam.id)
+        self.flush_saves()
+        self._submit_if_saved()
+
+    def _submit_if_saved(self) -> None:
+        if (self._submitting and not self._submit_sent and not self.state.dirty
+                and self._online and not self._awaiting_start and self.state.exam is not None):
+            self._submit_sent = True
+            self.submit_requested.emit(self.state.exam.id)
 
     def _confirm_finish(self) -> bool:
         lines = ["Sınavı bitirmek istediğine emin misin? Gönderdikten sonra değişiklik yapamazsın."]

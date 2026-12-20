@@ -12,6 +12,9 @@ Kurallar bozulursa ExamSessionError fırlatılır. İçindeki `message` Türkçe
 Veri tabanına yazan her fonksiyon write_session() kullanır (bkz. server/db/session.py).
 """
 
+import hashlib
+import uuid
+from pathlib import Path
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -27,13 +30,16 @@ from server.db.models import (
     Submission,
     User,
 )
-from server.db.session import get_session, write_session
+from server.db.session import get_engine, get_session, write_session
+from server.services.code_eval import is_blank_code
+from server.services.question_bank import MAX_STARTER_CODE_LENGTH
 from shared.protocol import (
     ErrorCode,
     ExamForStudent,
     ExamStart,
     OptionForStudent,
     QuestionForStudent,
+    SampleTest,
     SaveAnswerRequest,
     SavedAnswer,
 )
@@ -67,6 +73,7 @@ class ExamTiming:
 class AutoSubmitted:
     submission_id: int
     username: str
+    submitted_at: datetime
 
 
 @dataclass(frozen=True)
@@ -159,7 +166,7 @@ def _finish_exam(session: Session, exam: Exam, reason: str, at: datetime) -> Fin
         submission.submitted_at = at
         submission.auto_submitted = True
     exam.status = "finished"
-    auto = [AutoSubmitted(s.id, s.student.username) for s in open_submissions]
+    auto = [AutoSubmitted(s.id, s.student.username, at) for s in open_submissions]
     return FinishedExam(exam.id, exam.class_id, reason, auto)
 
 
@@ -172,6 +179,12 @@ def _check_can_start(session: Session, exam: Exam) -> None:
         raise ExamSessionError(ErrorCode.BAD_REQUEST, "Sınavda hiç soru yok.")
     if exam.duration_minutes <= 0:
         raise ExamSessionError(ErrorCode.BAD_REQUEST, "Sınav süresi sıfırdan büyük olmalı.")
+    # Eski veri tabanlarında sınır kontrolünden önce kaydedilmiş sorular bulunabilir.
+    for entry in exam.exam_questions:
+        code = entry.question.code_question
+        if code is not None and len(code.starter_code or "") > MAX_STARTER_CODE_LENGTH:
+            raise ExamSessionError(ErrorCode.BAD_REQUEST,
+                                   "Başlangıç kodu 100.000 karakteri aşan soru var. Soru bankasında düzeltin.")
     other = session.scalar(
         select(Exam).where(Exam.class_id == exam.class_id, Exam.status == "running")
     )
@@ -219,16 +232,56 @@ def join_exam(exam_id: int, student_id: int, ip: str, now: datetime) -> ExamStar
 
 
 def open_submission(exam_id: int, student_id: int, ip: str, now: datetime) -> int:
-    """Öğrencinin bu sınavdaki submission'ını döner; yoksa 'in_progress' olarak oluşturur."""
+    """Öğrencinin bu sınavdaki submission'ını döner; yoksa 'in_progress' olarak oluşturur.
+
+    Sınav dağıtılırken durdurulmuş olabilir: bitmiş sınava yeni kâğıt açılmaz (hiç puanlanmadan kalırdı).
+    """
     with write_session() as session:
-        return _get_or_create_submission(session, exam_id, student_id, ip, now).id
+        exam = _get_exam(session, exam_id)
+        _check_running(exam, now)
+        _load_exam_for_student(session, exam_id, student_id, now)
+        submission = _get_or_create_submission(session, exam_id, student_id, ip, now)
+        _check_not_submitted(submission)
+        return submission.id
+
+
+def join_exam_for_connection(
+    exam_id: int, student_id: int, username: str, ip: str, now: datetime,
+) -> tuple[ExamStart, str, int, str | None]:
+    """Üyeliği, oturumu ve yedek kimliğini aynı yazma kilidi altında doğrular."""
+    with write_session() as session:
+        student = session.get(User, student_id)
+        if student is None or student.username != username:
+            raise ExamSessionError(ErrorCode.NOT_AUTHENTICATED, "Hesap değişti; tekrar giriş yapın.")
+        exam = _load_exam_for_student(session, exam_id, student_id, now)
+        submission = _get_or_create_submission(session, exam_id, student_id, ip, now)
+        _check_not_submitted(submission)
+        identity = _backup_identity(exam, student)
+        class_id = exam.class_id
+        class_name = student.school_class.name if student.school_class else None
+    return build_exam_start(exam_id, student_id, now), identity, class_id, class_name
+
+
+def _backup_identity(exam: Exam, student: User) -> str:
+    """Veri tabanı ve sınav başlangıcı için yeniden açılışta değişmeyen kimlik."""
+    path = Path(str(get_engine().url.database) + ".identity")
+    try:
+        database_id = uuid.UUID(path.read_text(encoding="ascii").strip()).hex
+    except (FileNotFoundError, ValueError):
+        database_id = uuid.uuid4().hex
+        temporary = path.with_suffix(".identity.tmp")
+        temporary.write_text(database_id, encoding="ascii")
+        temporary.replace(path)
+    identity = f"{database_id}:{exam.id}:{exam.started_at.isoformat()}:{student.id}"
+    return hashlib.sha256(identity.encode()).hexdigest()
 
 
 def build_exam_start(exam_id: int, student_id: int, now: datetime) -> ExamStart:
     """Öğrenciye gidecek sınav içeriği. CEVAP ANAHTARI İÇERMEZ.
 
     Sadece QuestionForStudent / OptionForStudent kullanılır; bu modellerde is_correct,
-    kabul edilen cevaplar ve test case alanları yoktur (protocol.py).
+    kabul edilen cevaplar ve gizli test alanları yoktur (protocol.py). Kod sorularında sadece
+    gizli OLMAYAN testler `sample_tests` olarak gider.
     """
     with get_session() as session:
         exam = session.scalar(
@@ -236,14 +289,19 @@ def build_exam_start(exam_id: int, student_id: int, now: datetime) -> ExamStart:
             .options(
                 selectinload(Exam.exam_questions)
                 .joinedload(ExamQuestion.question)
-                .options(selectinload(Question.options), joinedload(Question.code_question))
+                .options(
+                    selectinload(Question.options),
+                    selectinload(Question.test_cases),
+                    joinedload(Question.code_question),
+                )
             )
             .where(Exam.id == exam_id)
         )
-        if exam is None:
-            raise ExamSessionError(ErrorCode.EXAM_NOT_ACTIVE, "Sınav bulunamadı.")
+        _load_exam_for_student(session, exam_id, student_id, now)
         questions = [_question_for_student(eq) for eq in exam.exam_questions]
         submission = _find_submission(session, exam_id, student_id)
+        if submission is not None:
+            _check_not_submitted(submission)
         saved = _saved_answers(session, submission.id) if submission else {}
         return ExamStart(
             exam=ExamForStudent(id=exam.id, title=exam.title, questions=questions),
@@ -260,12 +318,18 @@ def _question_for_student(exam_question: ExamQuestion) -> QuestionForStudent:
             for o in question.options
         ]
     starter_code = None
+    sample_tests: list[SampleTest] = []
     if question.type == "code" and question.code_question is not None:
         starter_code = question.code_question.starter_code
+        # Sadece gizli OLMAYAN testler öğrenciye gider.
+        visible = sorted(
+            (t for t in question.test_cases if not t.is_hidden), key=lambda t: t.order_index
+        )
+        sample_tests = [SampleTest(input=t.input, expected_output=t.expected_output) for t in visible]
     return QuestionForStudent(
         id=question.id, type=question.type, text=question.text,
         points=exam_question.points, order_index=exam_question.order_index,
-        options=options, starter_code=starter_code,
+        options=options, starter_code=starter_code, sample_tests=sample_tests,
     )
 
 
@@ -312,6 +376,21 @@ def submit(student_id: int, exam_id: int, ip: str, now: datetime) -> SubmitResul
         return SubmitResult(submission.id, now)
 
 
+def check_can_run_code(student_id: int, exam_id: int, question_id: int, now: datetime) -> None:
+    """Öğrenci bu soru için kod çalıştırabilir / karmaşıklık ölçtürebilir mi? Değilse ExamSessionError.
+
+    Şartlar: sınav öğrencinin ve devam ediyor, öğrenci göndermemiş, soru bu sınavda ve kod sorusu.
+    """
+    with get_session() as session:
+        exam = _load_exam_for_student(session, exam_id, student_id, now)
+        submission = _find_submission(session, exam.id, student_id)
+        if submission is not None:
+            _check_not_submitted(submission)
+        question = _get_exam_question(session, exam.id, question_id)
+        if question.type != "code":
+            raise ExamSessionError(ErrorCode.BAD_REQUEST, "Bu soru bir kod sorusu değil.")
+
+
 def _load_exam_for_student(session: Session, exam_id: int, student_id: int, now: datetime) -> Exam:
     """Sınavı getirir; öğrencinin sınavı değilse veya süre dolduysa hata fırlatır."""
     exam = session.get(Exam, exam_id)
@@ -354,11 +433,16 @@ def _apply_answer(
 
 def _count_answered(session: Session, submission_id: int) -> int:
     """Boş olmayan cevap sayısı (şık seçilmiş veya metin/kod yazılmış)."""
-    answers = session.scalars(select(Answer).where(Answer.submission_id == submission_id))
-    return sum(1 for a in answers if _is_filled(a))
+    answers = session.scalars(select(Answer).where(Answer.submission_id == submission_id)
+                              .options(joinedload(Answer.question).joinedload(Question.code_question)))
+    return sum(1 for a in answers if is_answer_filled(a))
 
 
-def _is_filled(answer: Answer) -> bool:
+def is_answer_filled(answer: Answer) -> bool:
+    """Kayıt ve Canlı Panel için ortak cevap doluluk kuralı."""
+    if answer.question.type == "code":
+        info = answer.question.code_question
+        return not is_blank_code(answer.code, (info.starter_code if info else None) or "")
     return (
         answer.selected_option_id is not None
         or bool((answer.text_answer or "").strip())

@@ -4,11 +4,11 @@ Kullanım: python docs/rapor/build_rapor.py   (şablon değişmez; çıktı her 
 """
 import copy
 import re
-import shutil
 import sys
 from pathlib import Path
 
 import docx
+from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -327,6 +327,8 @@ def fill_table(table, md_rows: list[list[str]]) -> None:
     """md'deki veri satırlarıyla doldurur; satır sayısı farklıysa şablon satırları kopyalanır."""
     tbl = table._tbl
     rows = table.rows
+    for cell, val in zip(rows[0].cells, md_rows[0]):
+        set_cell(cell, val)
     middle, last = rows[1]._tr, rows[-1]._tr
     data = md_rows[1:]
     new = [copy.deepcopy(last if i == len(data) - 1 else middle) for i in range(len(data))]
@@ -339,17 +341,115 @@ def fill_table(table, md_rows: list[list[str]]) -> None:
             set_cell(cell, val)
 
 
+def add_figure_anchor(doc, anchor, number: int, caption: str) -> None:
+    placeholder = new_par(doc)
+    placeholder.add_run(f"Şekil {number} buraya")
+    cap = new_par(doc)
+    cap.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    cap.paragraph_format.space_after = Pt(6)
+    add_inline(cap, f"Şekil {number}. {caption}", size=8)
+    insert_before(anchor, [placeholder, cap])
+
+
+def add_caption(doc, anchor, text: str) -> Paragraph:
+    p = new_par(doc)
+    p.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p.paragraph_format.space_after = Pt(5)
+    add_inline(p, text, size=8)
+    insert_before(anchor, [p])
+    return p
+
+
+def add_single_figure(doc, anchor, filename: str, width: float, caption: str) -> Paragraph:
+    insert_before(anchor, [picture_par(doc, FIG / filename, width)])
+    return add_caption(doc, anchor, caption)
+
+
+def add_figure_pair(doc, anchor) -> None:
+    table = doc.add_table(rows=1, cols=2)
+    table.autofit = False
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    widths = (5.8, 10.9)
+    table_width = table._tbl.tblPr.find(qn("w:tblW"))
+    table_width.set(qn("w:type"), "dxa")
+    table_width.set(qn("w:w"), str(Cm(sum(widths)).twips))
+    for column, cell, width in zip(table.columns, table.rows[0].cells, widths):
+        column.width = Cm(width)
+        cell.width = Cm(width)
+    for cell, filename, width, caption in zip(
+        table.rows[0].cells,
+        ("sekil2_akis.png", "sekil3_sequence.png"),
+        (5.1, 10.1),
+        ("Şekil 2. Sınav sürecinin akış diyagramı",
+         "Şekil 3. Sınav akışının UML sıralama diyagramı"),
+    ):
+        p = cell.paragraphs[0]
+        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p.add_run().add_picture(str(FIG / filename), width=Cm(width))
+        cap = cell.add_paragraph()
+        cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        add_inline(cap, caption, size=8)
+    table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+    anchor.addprevious(table._tbl)
+
+
+def keep_table_rows(table) -> None:
+    table.rows[0]._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+    for index, row in enumerate(table.rows):
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        for cell in row.cells:
+            for p in cell.paragraphs:
+                p.paragraph_format.keep_with_next = index < len(table.rows) - 1
+
+
+def add_measurement_table(doc, anchor, rows: list[list[str]]) -> None:
+    caption = new_par(doc)
+    caption.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    caption.paragraph_format.keep_with_next = True
+    add_inline(caption, "Tablo III. Demo çözümlerinin ölçümleri", size=8, bold=True)
+    insert_before(anchor, [caption])
+    table = doc.add_table(rows=len(rows), cols=5)
+    table.style = doc.tables[0].style
+    table.autofit = False
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        edge = OxmlElement(f"w:{side}")
+        edge.set(qn("w:val"), "single")
+        edge.set(qn("w:sz"), "4")
+        edge.set(qn("w:color"), "D9D9D9")
+        borders.append(edge)
+    table._tbl.tblPr.append(borders)
+    for row, values in zip(table.rows, rows):
+        for cell, value, width in zip(row.cells, values, (2.0, 2.2, 2.0, 0.9, 1.0)):
+            cell.width = Cm(width)
+            set_cell(cell, value)
+    for cell in table.rows[0].cells:
+        for run in cell.paragraphs[0].runs:
+            run.bold = True
+    keep_table_rows(table)
+    anchor.addprevious(table._tbl)
+
+
 # ---------------------------------------------------------------- ana akış
 
 def main() -> None:
-    shutil.copy(TEMPLATE, OUT)
-    doc = docx.Document(str(OUT))
+    doc = docx.Document(str(TEMPLATE))
     s01 = md_sections(MD / "01_ozet_giris_sonuc.md")
     s02 = md_sections(MD / "02_mimari_ag_vt.md")
     s04 = md_sections(MD / "04_sure_puanlama.md")
     s05 = md_sections(MD / "05_pseudocode.md")
     s07 = md_sections(MD / "07_dayaniklilik_test.md")
+    s08 = md_sections(MD / "08_kod_degerlendirme.md")
 
+    # Yazarlar: ad soyad (öğrenci no)
+    for idx, text in enumerate(("Muhammet Furkan Kaplan (240229023), Adem Özyılmaz (240229047)\n"
+                                "Berat Eker (240229087), Ali Can Kumru (240229069)",
+                                "Yazılım Mühendisliği Bölümü — Yazılım Geliştirme I",
+                                "2026–2027 Güz Dönemi"), start=1):
+        par = doc.paragraphs[idx]
+        par.runs[0].text = text
+        for run in par.runs[1:]:
+            run.text = ""
     # Özet + Anahtar Kelimeler
     ozet_blocks = md_blocks(s01["Özet"])
     ozet_p = find_par(doc, lambda p: p.text.startswith("Özet—"))
@@ -389,36 +489,79 @@ def main() -> None:
     place_algorithm(doc, 1, s05["Algoritma 1. Süresi dolan sınavların otomatik gönderimi"])
     place_algorithm(doc, 2, s05["Algoritma 2. Klasik soru puanlama"])
 
+    # Yeni yöntem başlıkları ve algoritmalar, diyagramlardan önce.
+    diagrams = heading(doc, "III. Diyagramlar")
+    diagrams.paragraph_format.page_break_before = True
+    method_style = heading(doc, "F. Dayanıklılık ve Sınav Güvenliği").style
+    for title in ("G. C Kodunun Derlenmesi ve Çalıştırılması",
+                  "H. Zaman ve Bellek Karmaşıklığı Tahmini",
+                  "I. Kod Sorularının Puanlanması",
+                  "J. Öğrenci ve Sınıf Bazlı Raporlama"):
+        p = new_par(doc)
+        p.style = method_style
+        p.add_run(title)
+        insert_before(diagrams._p, [p] + blocks_to_pars(doc, md_blocks(s08[title])))
+        if title.startswith("H."):
+            insert_before(diagrams._p, algorithm_pars(doc, s08["Algoritma 3. Karmaşıklık tahmini"]))
+        elif title.startswith("I."):
+            insert_before(diagrams._p, algorithm_pars(doc, s08["Algoritma 4. Kod sorusu puanlama"]))
+
     # Şekiller
     place_figure(doc, 1, "sekil1_mimari.png", 16.0, True)
-    place_figure(doc, 2, "sekil2_akis.png", 7.0, False,
-                 "Şekil 2'de eğitmenin sınavı oluşturmasından sonuçların listelenmesine kadar "
-                 "sınav sürecinin adımları gösterilmiştir.")
-    place_figure(doc, 3, "sekil3_sequence.png", 14.5, True,
-                 "Şekil 3'te öğrenci uygulamasının sunucuyu bulmasından sınavın bitmesine kadar "
-                 "öğrenci uygulaması, sunucu ve veri tabanı arasındaki mesajlaşma sırası verilmiştir.")
-    place_figure(doc, 4, "class.png", 18.0, True,
-                 "Şekil 4'te veri tabanı tablolarına karşılık gelen sınıflar ve aralarındaki "
-                 "ilişkiler gösterilmiştir.")
+    # Diyagramları tek bir tam genişlikli bölümde tutarak boş sütunları azalt.
+    t1, t2 = doc.tables
+    attach_sectpr(diagrams._p.getprevious(), section_props(doc, 2))
+    for number in (2, 3, 4):
+        placeholder = find_par(doc, lambda p: p.text.startswith(f"Şekil {number} buraya"))._p
+        caption = placeholder.getnext()
+        placeholder.getparent().remove(placeholder)
+        caption.getparent().remove(caption)
+    evaluation_heading = heading(doc, "IV. Test ve Değerlendirme")._p
+    insert_before(evaluation_heading, [body_par(doc, "Şekil 2 sınavın genel akışını, Şekil 3 sunucu ve istemci arasındaki mesajlaşmayı gösterir.")])
+    add_figure_pair(doc, evaluation_heading)
+    add_single_figure(doc, evaluation_heading, "sekil4_degerlendirme_akis.png", 7.2,
+                      "Şekil 4. Kod değerlendirme akış diyagramı")
+    add_single_figure(doc, evaluation_heading, "sekil5_run_code_sequence.png", 17.0,
+                      "Şekil 5. Kod test ve ölçüm isteklerinin UML sıralama diyagramı")
+    insert_before(evaluation_heading, [body_par(doc, "Şekil 6(a) ve Şekil 6(b) aynı sınıf diyagramının okunabilir görünümleridir. CodeSpec soru ve test verilerini okur. CodeEvaluation sonuçları grading servisi üzerinden CodeResult olarak saklanır.")])
+    add_single_figure(doc, evaluation_heading, "class_db.png", 14.5,
+                      "Şekil 6. Sistem sınıf diyagramı. (a) Veri modeli sınıfları")
+    cap6 = add_single_figure(doc, evaluation_heading, "class_evaluator.png", 17.5,
+                            "Şekil 6. (b) Kod değerlendirme sınıfları")
+    attach_sectpr(cap6._p, section_props(doc, 1))
 
     # Tablolar
-    t1, t2 = doc.tables
     fill_table(t1, md_tables["B. Ağ İletişimi ve Protokol"])
     fill_table(t2, md_tables["IV. Test ve Değerlendirme"])
+    keep_table_rows(t1)
+    keep_table_rows(t2)
     note = new_par(doc)
     note.paragraph_format.space_before = Pt(2)
-    add_inline(note, "Yanıt süresi, `save_answer` isteğinden `save_ok` cevabına kadar geçen süredir.", size=8)
+    add_inline(note, "Kayıt yanıtı save_answer ile save_ok arasındaki süredir.", size=8)
     t2._tbl.addnext(note._p)
 
     # Şablon metinleri: "eş zamanlı" yazımı ve IEEE ilk atıf sırası ([3] bcrypt, [4] WAL)
     cap = find_par(doc, lambda p: p.text.startswith("Tablo II."))
-    for r in cap.runs:
-        r.text = r.text.replace("eşzamanlı", "eş zamanlı")
+    cap.text = "Tablo II. 40 öğrenciyle final yük testi"
+    cap.paragraph_format.keep_with_next = True
+    conclusion = heading(doc, "V. Sonuç")._p
+    demo_rows = next(v for k, v in md_blocks(s07["Demo ölçüm sonuçları"]) if k == "table")
+    add_measurement_table(doc, conclusion, demo_rows)
+    add_figure_anchor(doc, conclusion, 7, "Girdi boyutuna göre çalışma süresi (log-log)")
+    place_figure(doc, 7, "sekil7_n_sure.png", 16.0, True)
+    add_figure_anchor(doc, conclusion, 8, "Girdi boyutuna göre tepe bellek (log-log)")
+    place_figure(doc, 8, "sekil8_n_bellek.png", 16.0, True)
     ref3 = find_par(doc, lambda p: p.text.startswith("[3] SQLite"))
     ref4 = find_par(doc, lambda p: p.text.startswith("[4] N. Provos"))
     ref3._p.addprevious(ref4._p)
     ref4.runs[0].text = ref4.runs[0].text.replace("[4]", "[3]", 1)
     ref3.runs[0].text = ref3.runs[0].text.replace("[3]", "[4]", 1)
+    for reference in (
+        '[5] GNU Project, "Options That Control Optimization." [Çevrimiçi]. Erişim: https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html',
+        '[6] Microsoft, "Job Objects." [Çevrimiçi]. Erişim: https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects',
+    ):
+        p = doc.add_paragraph(style=ref3.style)
+        add_inline(p, reference, size=8)
 
     doc.save(str(OUT))
     print("kaydedildi:", OUT)

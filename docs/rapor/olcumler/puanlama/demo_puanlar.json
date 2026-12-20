@@ -1,0 +1,114 @@
+[
+  {
+    "file": "s1_toplam_dongu.c",
+    "passed": 5,
+    "total": 5,
+    "statuses": [
+      "passed",
+      "passed",
+      "passed",
+      "passed",
+      "passed"
+    ],
+    "time": "O(n)",
+    "space": "O(1)",
+    "fit": 0.5,
+    "score": 17.0
+  },
+  {
+    "file": "s1_toplam_formul.c",
+    "passed": 5,
+    "total": 5,
+    "statuses": [
+      "passed",
+      "passed",
+      "passed",
+      "passed",
+      "passed"
+    ],
+    "time": "O(1)",
+    "space": "O(1)",
+    "fit": 1.0,
+    "score": 20.0
+  },
+  {
+    "file": "s2_kaba_kuvvet.c",
+    "passed": 5,
+    "total": 5,
+    "statuses": [
+      "passed",
+      "passed",
+      "passed",
+      "passed",
+      "passed"
+    ],
+    "time": "O(n^2)",
+    "space": null,
+    "fit": 0.25,
+    "score": 15.5
+  },
+  {
+    "file": "s2_kadane_akis.c",
+    "passed": 5,
+    "total": 5,
+    "statuses": [
+      "passed",
+      "passed",
+      "passed",
+      "passed",
+      "passed"
+    ],
+    "time": "O(n log n)",
+    "space": "O(1)",
+    "fit": 1.0,
+    "score": 20.0
+  },
+  {
+    "file": "s2_kadane_dizi.c",
+    "passed": 5,
+    "total": 5,
+    "statuses": [
+      "passed",
+      "passed",
+      "passed",
+      "passed",
+      "passed"
+    ],
+    "time": "O(n)",
+    "space": "O(n)",
+    "fit": 0.75,
+    "score": 18.5
+  },
+  {
+    "file": "s3_fib_dongu.c",
+    "passed": 5,
+    "total": 5,
+    "statuses": [
+      "passed",
+      "passed",
+      "passed",
+      "passed",
+      "passed"
+    ],
+    "time": "O(1)",
+    "space": "O(1)",
+    "fit": 1.0,
+    "score": 20.0
+  },
+  {
+    "file": "s3_fib_ozyineleme.c",
+    "passed": 4,
+    "total": 5,
+    "statuses": [
+      "passed",
+      "passed",
+      "passed",
+      "passed",
+      "runtime_error"
+    ],
+    "time": "O(2^n)",
+    "space": "O(1)",
+    "fit": 0.5,
+    "score": 13.6
+  }
+]

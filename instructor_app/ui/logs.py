@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from instructor_app.ui.widgets import make_button
+from instructor_app.ui.widgets import PaddedDelegate, make_button
 from server.services import event_query, exam_admin
 from server.services.event_log import Event
 from server.services.event_query import DEFAULT_LIMIT, EVENT_LABELS, EventFilter, EventRow
@@ -125,6 +125,7 @@ class LogsPage(QWidget):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(False)
+        self.table.setItemDelegate(PaddedDelegate(self.table))
         self.table.verticalHeader().hide()
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)

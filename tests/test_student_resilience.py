@@ -119,8 +119,7 @@ def test_no_kiosk_allows_close(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     window, backend = start_window(tmp_path, kiosk=False)
     window.show()
     assert not window.is_exam_locked()
-    monkeypatch.setattr(student_main.QMessageBox, "question",
-                        lambda *args, **kwargs: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(student_main, "ask_yes_no", lambda *args, **kwargs: True)
     assert window.close() is True
 
 

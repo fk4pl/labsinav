@@ -1,0 +1,31 @@
+
+====================================================
+YÜK TESTİ ÖZETİ
+====================================================
+Öğrenci sayısı                 : 40
+Bağlanan                       : 40
+Aynı anda bağlı (en çok)       : 40
+Giriş (yeniden girişler dahil) : 48
+Sınava giren                   : 40
+Kendisi gönderen               : 8
+Otomatik gönderilen            : 32
+Yeniden bağlanan / doğrulanan  : 8 / 8
+focus_lost gönderen            : 7
+Kaydedilen cevap (save_ok)     : 769
+save_answer ort. / p95 / en yavaş : 20.2 / 33.0 / 785.6 ms
+login ort. / p95 / en yavaş : 944.4 / 1145.3 / 1151.1 ms
+run_code gönderilen            : 127
+run_result ort. / p95 / en yavaş : 485.6 / 1041.2 / 2080.3 ms
+RUN_BUSY (beklenen)            : 0
+Gizli test bilgisi sızıntısı   : 0
+measure_code gönderilen        : 0
+measure_result cevap süresi             : ölçüm yok
+Cevabı gelmeyen ölçüm          : 0
+Yük altında doğru sınıflanan (zaman) : 0 / 0
+Yük altında doğru sınıflanan (bellek): 0 / 0
+Hata alan öğrenci              : 0
+    (beklenen, hata sayılmaz) save_answer: TIME_UP: 1
+====================================================
+Gönderim sayısı: 40
+Puanlaması tamamlanan: 40
+Bitirme sonrası puanlama bekleme süresi: 42.1 sn

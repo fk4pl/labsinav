@@ -139,3 +139,45 @@ def test_set_answer_records_time() -> None:
     state.load(make_start())
     state.set_answer(20, SavedAnswer(text_answer="a"), LATE)
     assert state.answer_for(20).updated_at == LATE
+
+
+def test_first_ack_does_not_confirm_newer_version() -> None:
+    """v1 ve v2 art arda gönderildi; v1'in onayı v2'yi kaydedilmiş saydırmamalı (bağlantı koparsa kaybolurdu)."""
+    state = ExamState()
+    state.set_answer(1, SavedAnswer(text_answer="v1"))
+    assert state.take_unsent() == [1]
+    state.set_answer(1, SavedAnswer(text_answer="v2"))
+    assert state.take_unsent() == [1]
+    state.mark_saved(1)
+    assert state.dirty == {1}
+    state.mark_saved(1)
+    assert state.dirty == set()
+
+
+def test_reconnect_keeps_newer_dirty_answer_after_old_version_is_saved() -> None:
+    state = ExamState()
+    state.load(make_start())
+    state.set_answer(20, _local("eski", EARLY))
+    state.take_unsent(single=True)
+    state.set_answer(20, _local("yeni", NOW))
+    state.load(make_start(saved={20: _local("eski", LATE)}))
+    assert state.answer_for(20).text_answer == "yeni"
+    assert state.take_unsent(single=True) == [20]
+
+
+def test_restore_backup_keeps_edit_after_late_old_save(tmp_path) -> None:
+    from student_app.local_backup import LocalBackup
+
+    backup = LocalBackup(tmp_path, "123", 1, "exam:identity")
+    backup.save({20: _local("yeni", NOW)}, set(), {20: _local("eski", EARLY)})
+    data = backup.load()
+    assert data is not None
+    state = ExamState()
+    state.load(make_start(saved={20: _local("eski", LATE)}))
+    assert state.merge_backup(data) == 1
+    assert state.answer_for(20).text_answer == "yeni"
+
+    other = ExamState()
+    other.load(make_start(saved={20: _local("başka cihaz", LATE)}))
+    assert other.merge_backup(data) == 0
+    assert other.answer_for(20).text_answer == "başka cihaz"

@@ -156,3 +156,51 @@ def test_student_template_round_trip(seeded_db, tmp_path: Path) -> None:
     assert sheet["A2"].number_format == "@"  # baştaki 0'lar kaybolmasın
     preview = preview_student_import(path)  # boş şablon hatasız okunur
     assert not preview.to_add and not preview.errors
+
+
+def test_export_adds_code_sheets(seeded_db, tmp_path: Path) -> None:
+    from tests.code_report_helpers import build_scenario
+
+    code = build_scenario()
+    path = tmp_path / "kod.xlsx"
+    export_results_xlsx(code.exam.exam_id, path)
+
+    workbook = load_workbook(path)
+    assert workbook.sheetnames == ["Özet", "Öğrenciler", "Soru Analizi", "Kod Sonuçları", "Kod Özeti"]
+
+    sheet = workbook["Kod Sonuçları"]
+    headers = [c.value for c in sheet[1]]
+    assert headers[:4] == ["Öğrenci No", "Ad Soyad", "Soru", "Derlendi"]
+    rows = {sheet.cell(row=r, column=1).value: {h: sheet.cell(row=r, column=c).value
+                                                for c, h in enumerate(headers, start=1)}
+            for r in range(2, sheet.max_row + 1)}
+    assert list(rows) == [f"26010100{i}" for i in range(1, 6)]      # kod cevabı olan 5 öğrenci
+
+    half = rows["260101002"]
+    assert (half["Soru"], half["Derlendi"], half["Geçen Test"], half["Toplam Test"]) == ("Soru 1", "Evet", 2, 4)
+    assert (half["Ölçülen Zaman"], half["Beklenen Zaman"], half["Zaman Uyumu"]) == ("O(log n)", "O(1)", "Bir sınıf kötü")
+    assert (half["Ölçülen Bellek"], half["Bellek Uyumu"]) == ("O(n)", "Bir sınıf kötü")
+    assert (half["Test Puanı"], half["Karmaşıklık Puanı"], half["Toplam"]) == (7, 1.5, 8.5)
+    assert (half["Elle Kontrol"], half["Puan Elle Verildi"]) == ("Hayır", "Hayır")
+
+    assert rows["260101003"]["Elle Kontrol"] == "Evet" and rows["260101003"]["Ölçülen Zaman"] is None
+    assert rows["260101004"]["Geçen Test"] == 0 and rows["260101004"]["Zaman Uyumu"] is None
+    assert rows["260101005"]["Derlendi"] == "Boş"
+
+    summary = workbook["Kod Özeti"]
+    headers = [c.value for c in summary[1]]
+    stat = {h: summary.cell(row=2, column=c).value for c, h in enumerate(headers, start=1)}
+    assert summary.max_row == 2
+    assert (stat["Soru No"], stat["Puan"], stat["Cevaplayan"], stat["Tüm Testleri Geçen"]) == (1, 20, 4, 1)
+    assert stat["Derlenen"] == 1 and stat["Ort. Test Geçme"] == 0.5625
+    assert stat["Beklenen Zaman"] == "O(1)"
+    assert stat["Zaman Dağılımı"] == "O(1): 1, O(log n): 1, Belirlenemedi: 1"
+    assert stat["Bellek Dağılımı"] == "O(1): 2, O(n): 1"
+    assert stat["Elle Kontrol"] == 1
+
+
+def test_export_has_no_code_sheets_without_code_question(seeded_db, tmp_path: Path) -> None:
+    exam = create_small_exam()
+    path = tmp_path / "kodsuz.xlsx"
+    export_results_xlsx(exam.exam_id, path)
+    assert load_workbook(path).sheetnames == ["Özet", "Öğrenciler", "Soru Analizi"]

@@ -24,13 +24,13 @@ from PySide6.QtWidgets import (
 )
 
 from instructor_app.ui.exam_editor_dialog import ExamEditorDialog
-from instructor_app.ui.widgets import format_points, make_button
+from instructor_app.ui.widgets import PaddedDelegate, format_points, make_button
 from server.db.models import User
 from server.net.ws_server import WsServer
-from server.services import exam_admin
+from server.services import code_eval, exam_admin
 from server.services.exam_admin import STATUS_LABELS, ExamAdminError, ExamRow
 from server.services.exam_session import ExamSessionError
-from shared.theme import MUTED, PRIMARY, SUCCESS
+from shared.theme import MUTED, PRIMARY, SUCCESS, ask_yes_no
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +65,7 @@ class ExamBuilderPage(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
+        self.table.setItemDelegate(PaddedDelegate(self.table))
         self.table.verticalHeader().hide()
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
@@ -188,11 +189,7 @@ class ExamBuilderPage(QWidget):
         row = self._selected()
         if row is None:
             return
-        answer = QMessageBox.question(
-            self, "Sınavı sil", f"“{row.title}” sınavı silinsin mi?",
-            defaultButton=QMessageBox.StandardButton.No,
-        )
-        if answer == QMessageBox.StandardButton.Yes:
+        if ask_yes_no(self, "Sınavı sil", f"“{row.title}” sınavı silinsin mi?"):
             self._call(exam_admin.delete_exam, row.id)
             self.reload()
 
@@ -251,8 +248,18 @@ class ExamBuilderPage(QWidget):
         box.setIcon(QMessageBox.Icon.Question)
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         box.setDefaultButton(QMessageBox.StandardButton.No)
-        if connected < class_size:
-            box.setInformativeText(f"Dikkat: {class_size - connected} öğrenci henüz bağlanmadı.")
+        box.setInformativeText("\n".join(self._start_warnings(row, class_size - connected)))
         accepted = box.exec() == QMessageBox.StandardButton.Yes
         box.deleteLater()
         return accepted
+
+    @staticmethod
+    def _start_warnings(row: ExamRow, missing_students: int) -> list[str]:
+        """Başlatma onayında gösterilecek uyarılar (yoksa boş liste)."""
+        warnings = []
+        if missing_students > 0:
+            warnings.append(f"Dikkat: {missing_students} öğrenci henüz bağlanmadı.")
+        has_code = any(q.type == "code" for q in exam_admin.get_exam(row.id).questions)
+        if has_code and not code_eval.compiler_available():
+            warnings.append("Dikkat: C derleyicisi (gcc) bulunamadı. Kod soruları değerlendirilemeyecek.")
+        return warnings

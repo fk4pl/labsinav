@@ -1,6 +1,8 @@
 # PyInstaller tarifi: eğitmen uygulaması (Windows, tek klasör, konsolsuz).
 # Derleme (repo kökünde):  pyinstaller build_tools/LabSinav-Egitmen.spec
 # Çıktı: dist/LabSinav-Egitmen/LabSinav-Egitmen.exe  (klasörün tamamı birlikte dağıtılır)
+# gcc pakete GÖMÜLMEZ (çok büyük). Kod soruları için WinLibs sonradan exe'nin yanına çıkarılır:
+#   dist/LabSinav-Egitmen/tools/mingw/bin/gcc.exe   (shared/config.py TOOLS_DIR, adımlar README'de)
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules

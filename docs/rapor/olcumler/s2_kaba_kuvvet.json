@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "baseline": {
+    "time_ms": 6.8,
+    "memory_kb": 684
+  },
+  "points": [
+    {
+      "n": 125,
+      "time_ms": 6.5,
+      "memory_kb": 688,
+      "status": "ok"
+    },
+    {
+      "n": 250,
+      "time_ms": 6.2,
+      "memory_kb": 692,
+      "status": "ok"
+    },
+    {
+      "n": 500,
+      "time_ms": 7.1,
+      "memory_kb": 688,
+      "status": "ok"
+    },
+    {
+      "n": 1000,
+      "time_ms": 7.0,
+      "memory_kb": 688,
+      "status": "ok"
+    },
+    {
+      "n": 2000,
+      "time_ms": 11.3,
+      "memory_kb": 688,
+      "status": "ok"
+    },
+    {
+      "n": 4000,
+      "time_ms": 26.9,
+      "memory_kb": 704,
+      "status": "ok"
+    },
+    {
+      "n": 8000,
+      "time_ms": 79.5,
+      "memory_kb": 700,
+      "status": "ok"
+    },
+    {
+      "n": 16000,
+      "time_ms": 304.3,
+      "memory_kb": 728,
+      "status": "ok"
+    },
+    {
+      "n": 32000,
+      "time_ms": 1180.1,
+      "memory_kb": 796,
+      "status": "ok"
+    }
+  ],
+  "time": {
+    "complexity": "O(n^2)",
+    "slope": 1.9634560289988587,
+    "valid_points": 4,
+    "note": null,
+    "cause": null
+  },
+  "space": {
+    "complexity": null,
+    "slope": 1.3479233034203064,
+    "valid_points": 2,
+    "note": "Ölçüm yetersiz, eğitmen kontrol edecek.",
+    "cause": "insufficient"
+  },
+  "fit": {
+    "time": 0.0,
+    "space": 0.5,
+    "combined": 0.25
+  }
+}

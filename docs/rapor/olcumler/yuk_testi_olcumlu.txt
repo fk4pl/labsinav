@@ -1,0 +1,10 @@
+40 gerçek WebSocket bağlantısı; S2 kodu; eşzamanlı 40 kayıt + 40 test + 20 ölçüm isteği.
+Bağlanan: 40
+Hata alan öğrenci: 0
+Gizli test alanı sızıntısı: 0
+Puanlanan: 40/40
+Başlatma sonrası toplam süre: 52.4 sn
+Son gönderim sonrası kalan puanlama: 10.1 sn
+save_ok adet: 40; ort/p95/maks ms: 11.9/16.9/17.1
+run_result adet: 40; ort/p95/maks ms: 1411.9/2428.2/2578.0
+measure_result adet: 20; ort/p95/maks ms: 22213.0/41779.2/41779.2

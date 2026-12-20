@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
-from scripts.seed import CLASS_A, CLASS_B, DRAFT_EXAM_TITLE
+from scripts.seed import CLASS_A, CLASS_B, CODE_EXAM_TITLE, DRAFT_EXAM_TITLE
 from server.db.models import Exam, Question, SchoolClass, User
 from server.db.session import get_session, write_session
 from server.services import exam_admin, exam_session, question_bank
@@ -65,9 +65,8 @@ def test_list_classes_counts_students(seeded_db) -> None:
 
 def test_list_exams_shows_seeded_exam(seeded_db) -> None:
     rows = exam_admin.list_exams()
-    assert len(rows) == 1
-    row = rows[0]
-    assert row.title == DRAFT_EXAM_TITLE
+    assert {r.title for r in rows} == {DRAFT_EXAM_TITLE, CODE_EXAM_TITLE}
+    row = next(r for r in rows if r.title == DRAFT_EXAM_TITLE)
     assert row.class_name == CLASS_A
     assert row.question_count == 10
     assert row.total_points == 100
@@ -143,7 +142,7 @@ def test_update_and_delete_only_draft(seeded_db, status: str) -> None:
 def test_delete_draft_exam(seeded_db) -> None:
     exam_id = seeded_exam_id()
     exam_admin.delete_exam(exam_id)
-    assert exam_admin.list_exams() == []
+    assert [r.title for r in exam_admin.list_exams()] == [CODE_EXAM_TITLE]
     with pytest.raises(ExamAdminError):
         exam_admin.get_exam(exam_id)
 
@@ -233,3 +232,59 @@ def test_exam_question_points_limits(points: float, ok: bool) -> None:
 def test_create_exam_rejects_points_over_limit(seeded_db) -> None:
     with pytest.raises(ExamAdminError, match="0,5 ile 100"):
         exam_admin.create_exam(make_draft(question_ids(2), points=101), user_id("egitmen"))
+
+
+# ---------------------------------------------------------------------------
+# Kod soruları puan ağırlıkları
+# ---------------------------------------------------------------------------
+
+def test_weights_default_to_70_30(seeded_db) -> None:
+    draft = make_draft(question_ids(2))
+    assert (draft.weight_tests, draft.weight_complexity) == (0.7, 0.3)
+    row = exam_admin.get_exam(exam_admin.create_exam(draft, created_by=None)).row
+    assert (row.weight_tests, row.weight_complexity) == (0.7, 0.3)
+
+
+def test_weights_are_saved_and_updated(seeded_db) -> None:
+    draft = make_draft(question_ids(2))
+    draft.weight_tests, draft.weight_complexity = 0.5, 0.5
+    exam_id = exam_admin.create_exam(draft, created_by=None)
+    assert exam_admin.get_exam(exam_id).row.weight_tests == 0.5
+
+    draft.weight_tests, draft.weight_complexity = 0.9, 0.1
+    exam_admin.update_exam(exam_id, draft)
+    row = exam_admin.get_exam(exam_id).row
+    assert (row.weight_tests, row.weight_complexity) == (0.9, 0.1)
+
+
+def test_duplicate_keeps_weights(seeded_db) -> None:
+    draft = make_draft(question_ids(2))
+    draft.weight_tests, draft.weight_complexity = 0.6, 0.4
+    copy_id = exam_admin.duplicate_exam(exam_admin.create_exam(draft, created_by=None))
+    row = exam_admin.get_exam(copy_id).row
+    assert (row.weight_tests, row.weight_complexity) == (0.6, 0.4)
+
+
+@pytest.mark.parametrize(
+    ("tests", "complexity", "expected"),
+    [
+        (0.7, 0.4, "toplamı 1"),
+        (0.5, 0.2, "toplamı 1"),
+        (1.2, -0.2, "0 ile 1"),
+        (-0.1, 1.1, "0 ile 1"),
+        (float("nan"), 0.3, "0 ile 1"),
+    ],
+)
+def test_invalid_weights_are_rejected(seeded_db, tests: float, complexity: float, expected: str) -> None:
+    draft = make_draft(question_ids(2))
+    draft.weight_tests, draft.weight_complexity = tests, complexity
+    assert any(expected in e for e in exam_admin.validate_exam_draft(draft))
+    with pytest.raises(ExamAdminError):
+        exam_admin.create_exam(draft, created_by=None)
+
+
+@pytest.mark.parametrize("tests", [0.0, 0.3, 1.0])
+def test_valid_weights_accepted(seeded_db, tests: float) -> None:
+    draft = make_draft(question_ids(2))
+    draft.weight_tests, draft.weight_complexity = tests, round(1 - tests, 10)
+    assert exam_admin.validate_exam_draft(draft) == []

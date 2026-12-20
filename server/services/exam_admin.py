@@ -14,6 +14,7 @@ gönderdiği için WsServer.start_exam/extend_exam/stop_exam üzerinden yapılı
 - Hatalar ExamAdminError ile, kullanıcıya gösterilebilir Türkçe mesajla bildirilir.
 """
 
+import math
 import random
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -33,6 +34,7 @@ from server.db.models import (
 )
 from server.db.session import get_session, write_session
 from server.services.event_log import Event
+from server.services.exam_session import is_answer_filled
 from server.services.question_bank import QuestionRow, list_questions, make_preview, points_error
 
 MAX_TITLE_LENGTH = 200
@@ -77,6 +79,9 @@ class ExamDraft:
     class_id: int | None
     duration_minutes: int
     questions: list[ExamQuestionDraft] = field(default_factory=list)
+    # Kod sorularında puan: test ve karmaşıklık ağırlığı (toplam 1)
+    weight_tests: float = 0.7
+    weight_complexity: float = 0.3
 
 
 @dataclass(frozen=True)
@@ -93,6 +98,8 @@ class ExamRow:
     status: str
     started_at: datetime | None
     ends_at: datetime | None
+    weight_tests: float = 0.7
+    weight_complexity: float = 0.3
 
 
 @dataclass(frozen=True)
@@ -216,6 +223,8 @@ def _to_row(exam: Exam) -> ExamRow:
         status=exam.status,
         started_at=exam.started_at,
         ends_at=exam.ends_at,
+        weight_tests=exam.weight_tests,
+        weight_complexity=exam.weight_complexity,
     )
 
 
@@ -238,6 +247,7 @@ def validate_exam_draft(draft: ExamDraft) -> list[str]:
         errors.append("Bir sınıf seçin.")
     if not 1 <= draft.duration_minutes <= MAX_DURATION_MINUTES:
         errors.append(f"Süre 1 ile {MAX_DURATION_MINUTES} dakika arasında olmalı.")
+    errors.extend(_weight_errors(draft.weight_tests, draft.weight_complexity))
     ids = [q.question_id for q in draft.questions]
     if len(ids) != len(set(ids)):
         errors.append("Aynı soru sınava iki kez eklenemez.")
@@ -247,6 +257,16 @@ def validate_exam_draft(draft: ExamDraft) -> list[str]:
             errors.append(f"{number}. soru: {error}")
             break  # aynı mesajı her soru için tekrarlamayalım
     return errors
+
+
+def _weight_errors(weight_tests: float, weight_complexity: float) -> list[str]:
+    """Ağırlıklar 0-1 arasında olmalı ve toplamları 1 olmalı."""
+    weights = (weight_tests, weight_complexity)
+    if not all(math.isfinite(w) and 0 <= w <= 1 for w in weights):
+        return ["Puan ağırlıkları 0 ile 1 arasında olmalı."]
+    if not math.isclose(sum(weights), 1.0, abs_tol=1e-6):
+        return ["Test ve karmaşıklık ağırlıklarının toplamı 1 (%100) olmalı."]
+    return []
 
 
 def _check_valid(draft: ExamDraft) -> None:
@@ -306,7 +326,12 @@ def duplicate_exam(exam_id: int) -> int:
     """Sınavın taslak kopyasını oluşturur (bitmiş sınavlar dahil). Yeni id'yi döner."""
     with write_session() as session:
         exam = _get(session, exam_id)
-        title = f"{exam.title} (kopya)"[:MAX_TITLE_LENGTH]
+        suffix = " (kopya)"
+        title = exam.title[:MAX_TITLE_LENGTH - len(suffix)] + suffix
+        if title == exam.title:
+            # Azami uzunluktaki bir kopya yeniden çoğaltıldığında da adı değişsin.
+            suffix = " (2. kopya)"
+            title = exam.title[:MAX_TITLE_LENGTH - len(suffix)] + suffix
         copy = Exam(
             title=title, class_id=exam.class_id, duration_minutes=exam.duration_minutes,
             status="draft", weight_tests=exam.weight_tests,
@@ -325,6 +350,8 @@ def _apply_draft(exam: Exam, draft: ExamDraft) -> None:
     exam.title = draft.title.strip()
     exam.class_id = draft.class_id
     exam.duration_minutes = draft.duration_minutes
+    exam.weight_tests = draft.weight_tests
+    exam.weight_complexity = draft.weight_complexity
     exam.exam_questions = [
         ExamQuestion(question_id=q.question_id, points=q.points, order_index=i)
         for i, q in enumerate(draft.questions)
@@ -400,7 +427,7 @@ def get_live_snapshot(exam_id: int) -> LiveSnapshot:
 def _submissions_by_student(session: Session, exam_id: int) -> dict[int, Submission]:
     query = (
         select(Submission)
-        .options(selectinload(Submission.answers))
+        .options(selectinload(Submission.answers).joinedload(Answer.question).joinedload(Question.code_question))
         .where(Submission.exam_id == exam_id)
     )
     return {s.student_id: s for s in session.scalars(query)}
@@ -430,17 +457,8 @@ def _live_row(
         username=student.username,
         full_name=student.full_name,
         submission_status=submission.status if submission else None,
-        answered_count=sum(1 for a in answers if _is_filled(a)),
+        answered_count=sum(1 for a in answers if is_answer_filled(a)),
         last_activity=last_activity,
         focus_lost_count=focus_counts.get(student.username, 0),
         ip=submission.ip if submission else None,
-    )
-
-
-def _is_filled(answer: Answer) -> bool:
-    """Boş olmayan cevap mı? (exam_session'daki sayımla aynı kural)"""
-    return (
-        answer.selected_option_id is not None
-        or bool((answer.text_answer or "").strip())
-        or bool((answer.code or "").strip())
     )

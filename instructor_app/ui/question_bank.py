@@ -25,10 +25,10 @@ from PySide6.QtWidgets import (
 from instructor_app.ui.category_dialog import CategoryDialog
 from instructor_app.ui.question_dialog import QuestionDialog
 from instructor_app.ui.question_preview import QuestionPreviewDialog
-from instructor_app.ui.widgets import format_points
+from instructor_app.ui.widgets import PaddedDelegate, format_points
 from server.services import question_bank
 from server.services.question_bank import TYPE_LABELS, QuestionBankError, QuestionRow, turkish_lower
-from shared.theme import MUTED
+from shared.theme import MUTED, ask_yes_no
 
 COLUMNS = ["No", "Tür", "Kategori", "Soru", "Puan", "Son düzenleme"]
 COL_ID, COL_TYPE, COL_CATEGORY, COL_TEXT, COL_POINTS, COL_UPDATED = range(len(COLUMNS))
@@ -123,6 +123,7 @@ class QuestionBankPage(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.setSortingEnabled(True)
         self.table.setWordWrap(False)
+        self.table.setItemDelegate(PaddedDelegate(self.table))
         self.table.verticalHeader().hide()
         self.table.sortByColumn(COL_UPDATED, Qt.SortOrder.DescendingOrder)
 
@@ -286,11 +287,11 @@ class QuestionBankPage(QWidget):
         row = self._selected_row()
         if row is None:
             return
-        answer = QMessageBox.question(
+        confirmed = ask_yes_no(
             self, "Soru sil",
             f"{row.id} numaralı soru silinsin mi?\n\n\"{row.text_preview}\"",
         )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not confirmed:
             return
         result = self._call(question_bank.delete_question, row.id)
         if result == "archived":

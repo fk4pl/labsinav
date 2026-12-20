@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "baseline": {
+    "time_ms": 6.3,
+    "memory_kb": 688
+  },
+  "points": [
+    {
+      "n": 125,
+      "time_ms": 6.8,
+      "memory_kb": 696,
+      "status": "ok"
+    },
+    {
+      "n": 250,
+      "time_ms": 6.7,
+      "memory_kb": 688,
+      "status": "ok"
+    },
+    {
+      "n": 500,
+      "time_ms": 6.8,
+      "memory_kb": 692,
+      "status": "ok"
+    },
+    {
+      "n": 1000,
+      "time_ms": 6.3,
+      "memory_kb": 692,
+      "status": "ok"
+    },
+    {
+      "n": 2000,
+      "time_ms": 6.4,
+      "memory_kb": 692,
+      "status": "ok"
+    },
+    {
+      "n": 4000,
+      "time_ms": 7.7,
+      "memory_kb": 708,
+      "status": "ok"
+    },
+    {
+      "n": 8000,
+      "time_ms": 8.6,
+      "memory_kb": 704,
+      "status": "ok"
+    },
+    {
+      "n": 16000,
+      "time_ms": 9.9,
+      "memory_kb": 740,
+      "status": "ok"
+    },
+    {
+      "n": 32000,
+      "time_ms": 14.8,
+      "memory_kb": 804,
+      "status": "ok"
+    },
+    {
+      "n": 64000,
+      "time_ms": 19.2,
+      "memory_kb": 924,
+      "status": "ok"
+    },
+    {
+      "n": 128000,
+      "time_ms": 29.2,
+      "memory_kb": 1172,
+      "status": "ok"
+    },
+    {
+      "n": 256000,
+      "time_ms": 53.7,
+      "memory_kb": 1680,
+      "status": "ok"
+    },
+    {
+      "n": 512000,
+      "time_ms": 91.6,
+      "memory_kb": 2628,
+      "status": "ok"
+    },
+    {
+      "n": 1024000,
+      "time_ms": 202.4,
+      "memory_kb": 4620,
+      "status": "ok"
+    }
+  ],
+  "time": {
+    "complexity": "O(n)",
+    "slope": 1.0142168778705642,
+    "valid_points": 4,
+    "note": null,
+    "cause": null
+  },
+  "space": {
+    "complexity": "O(n)",
+    "slope": 1.0328963146256191,
+    "valid_points": 7,
+    "note": null,
+    "cause": null
+  },
+  "fit": {
+    "time": 1.0,
+    "space": 0.5,
+    "combined": 0.75
+  }
+}

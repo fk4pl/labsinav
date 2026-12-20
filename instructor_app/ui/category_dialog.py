@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from instructor_app.ui.widgets import make_error_box, show_errors
 from server.services import question_bank
 from server.services.question_bank import CategoryRow, QuestionBankError
+from shared.theme import ask_yes_no
 
 
 class CategoryDialog(QDialog):
@@ -131,8 +132,8 @@ class CategoryDialog(QDialog):
         category = self._selected()
         if category is None:
             return
-        answer = QMessageBox.question(self, "Kategori sil", f"'{category.name}' kategorisi silinsin mi?")
-        if answer == QMessageBox.StandardButton.Yes and self._run(
+        confirmed = ask_yes_no(self, "Kategori sil", f"'{category.name}' kategorisi silinsin mi?")
+        if confirmed and self._run(
             question_bank.delete_category, category.id
         ) is not None:
             self._reload()

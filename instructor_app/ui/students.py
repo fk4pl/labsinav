@@ -28,11 +28,12 @@ from PySide6.QtWidgets import (
 )
 
 from instructor_app.ui.student_dialogs import ImportPreviewDialog, ImportWorker, StudentDialog
-from instructor_app.ui.widgets import make_button
+from instructor_app.ui.widgets import PaddedDelegate, make_button
 from server.services import import_export, students
 from server.services.exam_admin import ClassRow
 from server.services.import_export import ImportFileError, ImportRow
 from server.services.students import StudentAdminError, StudentRow
+from shared.theme import ask_yes_no
 
 FILE_FILTER = "Öğrenci listesi (*.xlsx *.csv);;Excel (*.xlsx);;CSV (*.csv)"
 
@@ -78,6 +79,7 @@ class StudentsPage(QWidget):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setItemDelegate(PaddedDelegate(self.table))
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setStretchLastSection(True)
@@ -102,20 +104,23 @@ class StudentsPage(QWidget):
                        self.reset_password_button, self.move_button):
             student_buttons.addWidget(button)
         student_buttons.addStretch()
-        student_buttons.addWidget(self.template_button)
-        student_buttons.addWidget(self.import_button)
+        import_buttons = QHBoxLayout()
+        import_buttons.addWidget(self.template_button)
+        import_buttons.addWidget(self.import_button)
+        import_buttons.addStretch()
 
         right = QVBoxLayout()
         right.addWidget(self.students_title)
         right.addWidget(self.table, stretch=1)
         right.addLayout(student_buttons)
+        right.addLayout(import_buttons)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(16)
         left_widget = QWidget()
         left_widget.setLayout(left)
-        left_widget.setFixedWidth(280)
+        left_widget.setFixedWidth(310)
         layout.addWidget(left_widget)
         layout.addLayout(right, stretch=1)
 
@@ -202,8 +207,8 @@ class StudentsPage(QWidget):
         current = self.current_class()
         if current is None:
             return
-        answer = QMessageBox.question(self, "Sınıf sil", f"'{current.name}' sınıfı silinsin mi?")
-        if answer == QMessageBox.StandardButton.Yes and self._run(students.delete_class, current.id) is not None:
+        confirmed = ask_yes_no(self, "Sınıf sil", f"'{current.name}' sınıfı silinsin mi?")
+        if confirmed and self._run(students.delete_class, current.id) is not None:
             self.reload()
 
     # ------------------------------------------------------------------
@@ -241,11 +246,11 @@ class StudentsPage(QWidget):
         if len(selected) != 1:
             return
         student = selected[0]
-        answer = QMessageBox.question(
+        confirmed = ask_yes_no(
             self, "Şifre sıfırla",
             f"{student.full_name} ({student.student_no}) öğrencisinin şifresi öğrenci numarasına döndürülsün mü?",
         )
-        if answer == QMessageBox.StandardButton.Yes and self._run(students.reset_password, student.id) is not None:
+        if confirmed and self._run(students.reset_password, student.id) is not None:
             QMessageBox.information(self, "Şifre sıfırlandı", f"Yeni şifre: {student.student_no}")
 
     def _move_students(self) -> None:

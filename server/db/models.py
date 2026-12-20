@@ -283,6 +283,8 @@ class CodeResult(Base):
     time_complexity: Mapped[str | None] = mapped_column(String(20))
     space_complexity: Mapped[str | None] = mapped_column(String(20))
     measurements_json: Mapped[str | None] = mapped_column(Text)
+    # Test başına sonuç (gizliler dahil tam bilgi, sadece sunucuda). Biçim: PROMPTLAR_FINAL.md K3.
+    tests_json: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     answer: Mapped[Answer] = relationship(back_populates="code_results")

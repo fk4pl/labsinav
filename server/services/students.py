@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from server.db.models import Exam, SchoolClass, User
+from server.db.models import Exam, SchoolClass, Submission, User
 from server.db.session import get_session, write_session
 from server.services import exam_admin
 from server.services.auth import hash_password
@@ -182,6 +182,7 @@ def update_student(student_id: int, student_no: str, full_name: str) -> None:
     with write_session() as session:
         user = _get_student(session, student_id)
         if student_no != user.username:
+            _check_no_active_submission(session, student_id)
             _check_username_free(session, student_no)
         user.username, user.full_name = student_no, full_name
 
@@ -199,7 +200,18 @@ def move_students(student_ids: list[int], class_id: int) -> None:
     with write_session() as session:
         get_class(session, class_id)
         for student_id in student_ids:
-            _get_student(session, student_id).class_id = class_id
+            user = _get_student(session, student_id)
+            if user.class_id != class_id:
+                _check_no_active_submission(session, student_id)
+                user.class_id = class_id
+
+
+def _check_no_active_submission(session: Session, student_id: int) -> None:
+    active = session.scalar(select(Submission.id).where(
+        Submission.student_id == student_id, Submission.status == "in_progress"
+    ).limit(1))
+    if active is not None:
+        raise StudentAdminError("Öğrencinin devam eden sınavı var. Sınav bittikten sonra tekrar deneyin.")
 
 
 def _get_student(session: Session, student_id: int) -> User:

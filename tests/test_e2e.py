@@ -20,10 +20,11 @@ from sqlalchemy import select
 from websockets.sync.client import ClientConnection
 
 from scripts import fake_students
-from server.db.models import EventLog, Exam, Submission
+from server.db.models import Answer, CodeResult, EventLog, Exam, Submission
 from server.db.session import get_session
 from server.net.ws_server import WsServer
 from server.services import results
+from tests.code_helpers import CORRECT, create_code_exam, needs_gcc
 from tests.test_ws_exam_flow import (
     DURATION,
     T0,
@@ -250,6 +251,61 @@ def test_fake_students_small_run(seeded_db, exam_id: int) -> None:
     assert len(submissions) == 6
     assert wait_until(lambda: results.exam_summary(exam_id).graded_count == 6)
     assert "YÜK TESTİ ÖZETİ" in fake_students.format_summary(stats, 6)
+
+
+@pytest.mark.slow
+@needs_gcc
+def test_code_exam_flow_with_real_server_and_gcc(seeded_db, clock: FakeClock) -> None:
+    """Kod sorulu sınav: run_code → save_answer → submit → gerçek puanlama → süre sonrası TIME_UP."""
+    exam = create_code_exam(start=False)
+    server = WsServer(host="127.0.0.1", port=0, clock=clock, tick_interval=0.05)
+    server.start()
+    try:
+        with open_client(server) as ws:
+            login(ws, "260101001")
+            server.start_exam(exam.exam_id)
+            start = recv_type(ws, "exam_start")
+            raw = json.dumps(start)
+            assert "777123" not in raw, "gizli testin girdisi exam_start'ta!"
+            base = {"exam_id": exam.exam_id, "question_id": exam.code_id}
+
+            # run_code: derlenir, 4 testin 4'ü geçer; gizli testlerde hiçbir şey sızmaz
+            send(ws, "run_code", {**base, "code": CORRECT}, "run1")
+            run = recv_type(ws, "run_result", timeout=30)
+            assert run["id"] == "run1"
+            result = run["payload"]
+            assert result["compiled"] and (result["passed"], result["total"]) == (4, 4)
+            for test in result["tests"]:
+                if test["hidden"]:
+                    assert test["input"] is None and test["expected_output"] is None
+                    assert test["actual_output"] is None and test["time_ms"] is None
+            assert "777123" not in json.dumps(run)
+
+            # save_answer: run_code kodu kaydetmez; kayıt ayrıca yapılır
+            send(ws, "save_answer", {**base, "code": CORRECT}, "save1")
+            assert recv_type(ws, "save_ok")["id"] == "save1"
+            send(ws, "submit", {"exam_id": exam.exam_id}, "sub1")
+            recv_type(ws, "submit_ok")
+
+            # Puanlama bitene kadar bekle (gerçek derleme + test + karmaşıklık ölçümü)
+            def code_result() -> CodeResult | None:
+                with get_session() as session:
+                    return session.scalar(select(CodeResult).join(Answer).where(Answer.question_id == exam.code_id))
+
+            assert wait_until(lambda: score_of("260101001", exam.exam_id) is not None, timeout=60)
+            saved = code_result()
+            assert saved is not None and (saved.compiled, saved.passed, saved.total) == (True, 4, 4)
+            # 20 puanlık soru: testler %70 = 14 puan; karmaşıklık payı 0-6; test sorusu boş → 14..20
+            assert 14 <= score_of("260101001", exam.exam_id) <= 20
+
+            # Süre bitti: run_code reddedilir
+            clock.advance(DURATION + DURATION)
+            recv_type(ws, "exam_end")
+            send(ws, "run_code", {**base, "code": CORRECT}, "run2")
+            late = recv_type(ws, "error")
+            assert late["id"] == "run2" and late["payload"]["code"] == "TIME_UP"
+    finally:
+        server.stop()
 
 
 def test_server_grades_leftover_submissions_on_start(seeded_db, exam_id: int) -> None:

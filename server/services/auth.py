@@ -11,6 +11,8 @@ from shared import config
 # Kullanıcı bulunamadığında da bcrypt kontrolü yapılır ki cevap süresinden
 # "bu kullanıcı adı var mı" anlaşılamasın.
 MIN_PASSWORD_LENGTH = 6
+MAX_PASSWORD_BYTES = 72
+PASSWORD_TOO_LONG = "Şifre UTF-8 kodlamasında en fazla 72 bayt olabilir (Türkçe karakterler birden fazla bayt olabilir)."
 
 _DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt(rounds=4)).decode()
 
@@ -60,6 +62,8 @@ def change_password(user_id: int, old_password: str, new_password: str) -> None:
     """Eski şifre doğruysa yeni şifreyi kaydeder. Kurala uymazsa PasswordChangeError."""
     if len(new_password) < MIN_PASSWORD_LENGTH:
         raise PasswordChangeError(f"Yeni şifre en az {MIN_PASSWORD_LENGTH} karakter olmalı.")
+    if len(new_password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        raise PasswordChangeError(PASSWORD_TOO_LONG)
     if new_password == old_password:
         raise PasswordChangeError("Yeni şifre eskisiyle aynı olamaz.")
     # bcrypt yavaştır: kontrol ve hash'leme yazma kilidinin DIŞINDA yapılır.
@@ -111,6 +115,8 @@ def setup_errors(full_name: str, username: str, password: str, password_again: s
         errors.append("Kullanıcı adında boşluk olamaz.")
     if len(password) < MIN_PASSWORD_LENGTH:
         errors.append(f"Şifre en az {MIN_PASSWORD_LENGTH} karakter olmalı.")
+    elif len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        errors.append(PASSWORD_TOO_LONG)
     elif password != password_again:
         errors.append("Şifreler birbiriyle aynı değil.")
     return errors

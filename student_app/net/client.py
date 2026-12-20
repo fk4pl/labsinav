@@ -19,7 +19,7 @@ import random
 import time
 
 from pydantic import BaseModel
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal, SignalInstance
 from PySide6.QtNetwork import QAbstractSocket
 from PySide6.QtWebSockets import QWebSocket
 
@@ -32,10 +32,14 @@ from shared.protocol import (
     FocusLostRequest,
     LoginOk,
     LoginRequest,
+    MeasureCodeRequest,
+    MeasureResult,
     MsgType,
     PingRequest,
     Pong,
     ProtocolError,
+    RunCodeRequest,
+    RunResult,
     decode,
     encode,
     new_id,
@@ -47,6 +51,7 @@ logger = logging.getLogger(__name__)
 
 # server/net/ws_server.py içindeki CLOSE_DUPLICATE_SESSION ile aynı değer.
 CLOSE_DUPLICATE_SESSION = 4001
+CLOSE_ACCOUNT_CHANGED = 4002
 CONNECT_TIMEOUT_MS = 5000          # yanlış IP girilirse bu süre sonunda vazgeç
 PONG_TIMEOUT_SEC = 25              # bu süre sunucudan ses çıkmazsa bağlantı ölü sayılır
 RECONNECT_DELAYS_SEC = [1, 2, 4, 8, 15]  # son değer tekrar tekrar kullanılır
@@ -69,6 +74,12 @@ class ServerClient(QObject):
     save_confirmed = Signal(object)       # SaveOk
     submit_confirmed = Signal(object)     # SubmitOk
     error_received = Signal(str, str, str)  # (code, message, isteğin tipi)
+    # Kod çalıştırma (FİNAL)
+    run_result_received = Signal(object)      # RunResult
+    measure_result_received = Signal(object)  # MeasureResult
+    run_timed_out = Signal(int)               # soru id: cevap zamanında gelmedi
+    measure_timed_out = Signal(int)
+    code_error_received = Signal(str, int, str, str)  # (isteğin tipi, soru id, code, message)
     # Bağlantı
     connection_changed = Signal(str)      # ConnectionState değeri
     connection_error = Signal(str)        # ilk bağlantı kurulamadı (giriş ekranında gösterilir)
@@ -80,6 +91,7 @@ class ServerClient(QObject):
         self.host: str | None = None
         self.port: int | None = None
         self.clock = ServerClock()
+        self.exam_identity: str | None = None
 
         self._socket_open = False         # WebSocket bağlı mı
         self._credentials: LoginRequest | None = None
@@ -87,6 +99,8 @@ class ServerClient(QObject):
         self._reconnecting = False
         self._attempt = 0
         self._pending: dict[str, str] = {}  # mesaj id -> istek tipi (cevabı eşleştirmek için)
+        self._code_timers: dict[str, QTimer] = {}  # run/measure isteği id -> zaman aşımı sayacı
+        self._code_questions: dict[str, int] = {}   # run/measure isteği id -> soru id
         self._last_received = time.monotonic()
 
         self._socket = QWebSocket()
@@ -145,6 +159,59 @@ class ServerClient(QObject):
         self._socket.sendTextMessage(encode(msg_type, payload, msg_id))
         return msg_id
 
+    def run_code(self, exam_id: int, question_id: int, code: str) -> bool:
+        """Derle + testleri çalıştır. Sonuç: run_result_received, hata: code_error_received,
+        RUN_CLIENT_TIMEOUT_SEC içinde cevap gelmezse run_timed_out. Bağlı değilse False."""
+        payload = RunCodeRequest(exam_id=exam_id, question_id=question_id, code=code)
+        return self._send_code_request(
+            MsgType.RUN_CODE, payload, question_id, config.RUN_CLIENT_TIMEOUT_SEC, self.run_timed_out
+        )
+
+    def measure_code(self, exam_id: int, question_id: int, code: str) -> bool:
+        """Derle + karmaşıklığı ölç (yavaş). Sonuç: measure_result_received."""
+        payload = MeasureCodeRequest(exam_id=exam_id, question_id=question_id, code=code)
+        return self._send_code_request(
+            MsgType.MEASURE_CODE, payload, question_id, config.MEASURE_CLIENT_TIMEOUT_SEC,
+            self.measure_timed_out,
+        )
+
+    def _send_code_request(self, msg_type: str, payload: BaseModel, question_id: int,
+                           timeout_sec: float, timed_out: SignalInstance) -> bool:
+        msg_id = self.request(msg_type, payload)
+        if msg_id is None:
+            return False
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self._on_code_timeout(msg_id, question_id, timed_out))
+        timer.start(int(timeout_sec * 1000))
+        self._code_timers[msg_id] = timer
+        self._code_questions[msg_id] = question_id
+        return True
+
+    def _on_code_timeout(self, msg_id: str, question_id: int, timed_out: SignalInstance) -> None:
+        # İstek bekleyenlerden silinir: sonradan gelen cevap eşleşmez ve yok sayılır.
+        self._pending.pop(msg_id, None)
+        self._drop_code_timer(msg_id)
+        timed_out.emit(question_id)
+
+    def cancel_code_requests(self) -> None:
+        """Sınav bitti: bekleyen çalıştırma/ölçümlerin geç gelen cevabı sonraki sınavı etkilemesin."""
+        for msg_id in list(self._code_timers):
+            self._pending.pop(msg_id, None)
+            self._drop_code_timer(msg_id)
+
+    def _drop_code_timer(self, msg_id: str) -> None:
+        self._code_questions.pop(msg_id, None)
+        timer = self._code_timers.pop(msg_id, None)
+        if timer is not None:
+            timer.stop()
+            timer.deleteLater()
+
+    def _clear_pending(self) -> None:
+        self._pending.clear()
+        for msg_id in list(self._code_timers):
+            self._drop_code_timer(msg_id)
+
     def send_focus_lost(self, exam_id: int) -> None:
         """Öğrenci pencereden çıktı. Sunucu cevap vermez, sadece loglar."""
         if self._socket_open:
@@ -158,7 +225,7 @@ class ServerClient(QObject):
         self._ping_timer.stop()
         self._connect_timer.stop()
         self._socket_open = False
-        self._pending.clear()
+        self._clear_pending()
         if self._socket.state() != QAbstractSocket.SocketState.UnconnectedState:
             self._socket.abort()
 
@@ -203,7 +270,7 @@ class ServerClient(QObject):
 
     def _on_disconnected(self) -> None:
         self._ping_timer.stop()
-        self._pending.clear()
+        self._clear_pending()
         if not self._socket_open:
             return  # hiç bağlanamadık; _on_error / _on_connect_timeout ilgilendi
         self._socket_open = False
@@ -212,6 +279,8 @@ class ServerClient(QObject):
             self._logged_in_once = False
             self.connection_changed.emit(ConnectionState.OFFLINE)
             self.session_replaced.emit()
+        elif self._socket.closeCode().value == CLOSE_ACCOUNT_CHANGED:
+            self._give_up("Hesap bilgileri değişti. Yeni bilgilerinle tekrar giriş yap.")
         elif self._logged_in_once:
             self._reconnecting = True
             self.connection_changed.emit(ConnectionState.RECONNECTING)
@@ -271,6 +340,13 @@ class ServerClient(QObject):
             logger.warning("Sunucudan çözülemeyen mesaj geldi")
             return
         request_type = self._pending.pop(envelope.id, "") if envelope.id else ""
+        question_id = self._code_questions.get(envelope.id or "")
+        if envelope.id:
+            self._drop_code_timer(envelope.id)
+        if isinstance(payload, ErrorPayload) and question_id is not None:
+            # Hata mesajında soru yoktur; hangi sorunun isteği olduğu id'den bulunur.
+            self.code_error_received.emit(request_type, question_id, payload.code, payload.message)
+            return
         self._dispatch(envelope, payload, request_type)
 
     def _dispatch(self, envelope: Envelope, payload: BaseModel, request_type: str) -> None:
@@ -282,15 +358,27 @@ class ServerClient(QObject):
             self._on_login_ok(payload)
         elif isinstance(payload, ErrorPayload):
             self._on_error_message(payload, request_type)
+        elif isinstance(payload, (RunResult, MeasureResult)):
+            # Zaman aşımına uğramış (artık beklenmeyen) isteğin geç cevabı yok sayılır.
+            if request_type:
+                signal = self.run_result_received if isinstance(payload, RunResult) \
+                    else self.measure_result_received
+                signal.emit(payload)
         elif envelope.type in self._signal_by_type:
+            if isinstance(payload, ExamStart):
+                self.exam_identity = envelope.id if envelope.id and envelope.id.startswith("exam:") else None
+            if envelope.type in (MsgType.SAVE_OK, MsgType.SUBMIT_OK) and not request_type:
+                return
             self._signal_by_type[envelope.type].emit(payload)
         # pong: saat yukarıda güncellendi, başka iş yok
 
     def _on_login_ok(self, payload: LoginOk) -> None:
         self._logged_in_once = True
         self._stop_reconnecting()
-        self.connection_changed.emit(ConnectionState.CONNECTED)
+        # Önce logged_in: başka öğrenci girdiyse ekran eski cevapları siler. Ters sırada "bağlandı" haberi,
+        # önceki öğrencinin kaydedilmemiş cevaplarını yeni öğrencinin adına gönderirdi.
         self.logged_in.emit(payload.user)
+        self.connection_changed.emit(ConnectionState.CONNECTED)
 
     def _on_error_message(self, payload: ErrorPayload, request_type: str) -> None:
         if request_type != MsgType.LOGIN:

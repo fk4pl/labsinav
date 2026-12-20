@@ -142,3 +142,112 @@ def test_second_login_elsewhere_replaces_first_session(server: WsServer, make_cl
     qt_wait_until(lambda: "session_replaced" in rec1.names() and "logged_in" in rec2.names())
     qt_wait_until(lambda: True, timeout=0.5)
     assert ("connection_changed", ConnectionState.RECONNECTING) not in rec1.events  # yarışmaz
+
+
+# ----------------------------------------------------------------------
+# run_code / measure_code (sahte soket: gönderilen mesajları yakalar, cevapları elle besleriz)
+# ----------------------------------------------------------------------
+
+import json  # noqa: E402
+
+from shared import config  # noqa: E402
+from shared.protocol import ErrorPayload, MeasureResult, RunResult, encode  # noqa: E402
+
+
+class _CodeHarness:
+    def __init__(self) -> None:
+        qapp()
+        self.client = ServerClient()
+        self.client._socket_open = True
+        self.sent: list[dict] = []
+        self.client._socket.sendTextMessage = lambda text: self.sent.append(json.loads(text))
+        self.events: list[tuple] = []
+        c = self.client
+        c.run_result_received.connect(lambda r: self.events.append(("run_result", r)))
+        c.measure_result_received.connect(lambda r: self.events.append(("measure_result", r)))
+        c.run_timed_out.connect(lambda q: self.events.append(("run_timed_out", q)))
+        c.measure_timed_out.connect(lambda q: self.events.append(("measure_timed_out", q)))
+        c.error_received.connect(lambda *a: self.events.append(("error", *a)))
+        c.code_error_received.connect(lambda *a: self.events.append(("code_error", *a)))
+
+    def reply(self, msg_type: str, payload, msg_id: str) -> None:
+        self.client._on_text_message(encode(msg_type, payload, msg_id))
+
+
+@pytest.fixture
+def harness() -> Iterator[_CodeHarness]:
+    h = _CodeHarness()
+    yield h
+    h.client._socket_open = False
+    h.client._clear_pending()
+
+
+def test_run_code_sends_envelope_and_emits_result(harness: _CodeHarness) -> None:
+    assert harness.client.run_code(3, 7, "int main(){}") is True
+    msg = harness.sent[0]
+    assert msg["type"] == MsgType.RUN_CODE and msg["id"]
+    assert msg["payload"] == {"exam_id": 3, "question_id": 7, "code": "int main(){}"}
+    harness.reply(MsgType.RUN_RESULT, RunResult(question_id=7, compiled=True, passed=1, total=2), msg["id"])
+    assert harness.events[0][0] == "run_result" and harness.events[0][1].passed == 1
+    assert harness.client._code_timers == {}  # sayaç temizlendi
+
+
+def test_measure_code_sends_envelope_and_emits_result(harness: _CodeHarness) -> None:
+    assert harness.client.measure_code(3, 7, "x") is True
+    msg = harness.sent[0]
+    assert msg["type"] == MsgType.MEASURE_CODE
+    assert msg["payload"] == {"exam_id": 3, "question_id": 7, "code": "x"}
+    harness.reply(MsgType.MEASURE_RESULT, MeasureResult(question_id=7, compiled=True), msg["id"])
+    assert harness.events[0][0] == "measure_result"
+
+
+def test_code_requests_need_connection(harness: _CodeHarness) -> None:
+    harness.client._socket_open = False
+    assert harness.client.run_code(1, 1, "x") is False
+    assert harness.client.measure_code(1, 1, "x") is False
+    assert harness.sent == []
+
+
+def test_code_errors_carry_their_question(harness: _CodeHarness) -> None:
+    harness.client.run_code(1, 7, "x")
+    harness.client.measure_code(1, 8, "x")
+    run_id, measure_id = harness.sent[0]["id"], harness.sent[1]["id"]
+    harness.reply(MsgType.ERROR, ErrorPayload(code="RUN_BUSY", message="meşgul"), run_id)
+    harness.reply(MsgType.ERROR, ErrorPayload(code="MEASURE_DISABLED", message="kapalı"), measure_id)
+    assert harness.events == [
+        ("code_error", MsgType.RUN_CODE, 7, "RUN_BUSY", "meşgul"),
+        ("code_error", MsgType.MEASURE_CODE, 8, "MEASURE_DISABLED", "kapalı"),
+    ]
+    assert harness.client._code_timers == {}
+
+
+def test_late_error_of_finished_exam_is_not_a_code_error(harness: _CodeHarness) -> None:
+    harness.client.measure_code(1, 7, "x")
+    harness.client.cancel_code_requests()   # sınav bitti
+    harness.reply(MsgType.ERROR, ErrorPayload(code="TIME_UP", message="süre"), harness.sent[0]["id"])
+    assert harness.events == [("error", "TIME_UP", "süre", "")]   # isteğin tipi yok: ekran kapanmaz
+    assert harness.client._code_timers == {}
+
+
+@pytest.mark.parametrize("kind", ["run", "measure"])
+def test_timeout_signal_and_late_reply_ignored(harness: _CodeHarness, monkeypatch, kind: str) -> None:
+    monkeypatch.setattr(config, f"{kind.upper()}_CLIENT_TIMEOUT_SEC", 0.05)
+    getattr(harness.client, f"{kind}_code")(1, 7, "x")
+    msg = harness.sent[0]
+    qt_wait_until(lambda: bool(harness.events))
+    assert harness.events == [(f"{kind}_timed_out", 7)]
+    assert msg["id"] not in harness.client._pending  # bekleyenlerden silindi
+    # Geç gelen cevap ekranda eski sonuç belirtmemeli
+    if kind == "run":
+        harness.reply(MsgType.RUN_RESULT, RunResult(question_id=7, compiled=True), msg["id"])
+    else:
+        harness.reply(MsgType.MEASURE_RESULT, MeasureResult(question_id=7, compiled=True), msg["id"])
+    assert harness.events == [(f"{kind}_timed_out", 7)]
+
+
+def test_disconnect_cancels_code_timers(harness: _CodeHarness) -> None:
+    harness.client.run_code(1, 7, "x")
+    harness.client._socket_open = True
+    harness.client._on_disconnected()
+    assert harness.client._code_timers == {}
+    assert harness.events == []  # zaman aşımı sinyali de gelmez

@@ -71,6 +71,7 @@ def get_engine() -> Engine:
 # Yeni sütun eklerken buraya da bir satır ekleyin (DEFAULT değeri olmalı).
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("answers", "is_manual", "BOOLEAN NOT NULL DEFAULT 0"),
+    ("code_results", "tests_json", "TEXT"),
 ]
 
 

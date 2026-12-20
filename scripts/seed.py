@@ -11,6 +11,7 @@ Yük testi için: python -m scripts.seed --students 80  → A sınıfında 40 ö
 """
 
 import argparse
+import json
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -18,11 +19,13 @@ from sqlalchemy.orm import Session
 from server.db.models import (
     Category,
     ClassicAcceptedAnswer,
+    CodeQuestion,
     Exam,
     ExamQuestion,
     Question,
     QuestionOption,
     SchoolClass,
+    TestCase,
     User,
 )
 from server.db.session import get_session, reset_db, write_session
@@ -92,6 +95,60 @@ CLASSIC_QUESTIONS: list[tuple[str, str, list[str]]] = [
      ["default"]),
     (CAT_LOOPS, "int i = 0; while (i < 3) i++; döngüsü bittiğinde i'nin değeri kaçtır?", ["3", "üç"]),
 ]
+
+CAT_CODE = "Kod"
+
+# Demo kod soruları (docs/PROMPTLAR_FINAL.md H bölümü, scripts/demo_code/README.md).
+# Beklenen çıktılar aşağıdaki küçük fonksiyonlarla hesaplanır (elle yazılmaz).
+STARTER_CODE = "#include <stdio.h>\n\nint main(void) {\n    \n    return 0;\n}\n"
+
+
+def _sum_to_n(n: int) -> int:
+    return n * (n + 1) // 2
+
+
+def _max_subarray(numbers: list[int]) -> int:
+    """Tüm alt dizilere bakan kaba kuvvet (küçük girdiler için)."""
+    return max(sum(numbers[i:j]) for i in range(len(numbers)) for j in range(i + 1, len(numbers) + 1))
+
+
+def _fib_mod(n: int) -> int:
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, (a + b) % 1_000_000_007
+    return a
+
+
+def _array_input(numbers: list[int]) -> str:
+    return f"{len(numbers)}\n" + " ".join(map(str, numbers)) + "\n"
+
+
+S2_TESTS = [
+    [-7], [-2, 1, -3, 4, -1, 2, 1, -5, 4],                 # görünür
+    [-8, -3, -6, -2, -5], [0, 0, 0, 0], [-1000, 1000, 1000, -1000, 1000, -1000, 1000, 1000],  # gizli
+]
+S1_TESTS = [1, 10, 2, 65536, 300_000_000]                  # ilk 2 görünür
+S3_TESTS = [0, 10, 1, 30, 100_000_000]                     # ilk 2 görünür
+
+# (soru metni, üreteç, boyutlar, beklenen zaman, beklenen bellek, [(girdi, çıktı)])
+CODE_QUESTIONS = [
+    ("1'den n'e kadar olan tam sayıların toplamını bulan bir C programı yazın.\n"
+     "Girdi: tek satırda n (1 ≤ n ≤ 300000000). Çıktı: toplam (long long).",
+     "int_n", [1_000_000 * 2 ** i for i in range(9)], "O(1)", "O(1)",
+     [(f"{n}\n", f"{_sum_to_n(n)}\n") for n in S1_TESTS]),
+    ("n tam sayıdan oluşan bir dizinin en büyük toplamlı ardışık (boş olmayan) alt dizisinin toplamını bulun.\n"
+     "Girdi: ilk satırda n, sonra n tam sayı. Çıktı: en büyük alt dizi toplamı.",
+     "array_n", [125 * 2 ** i for i in range(14)], "O(n)", "O(1)",
+     [(_array_input(t), f"{_max_subarray(t)}\n") for t in S2_TESTS]),
+    ("n. Fibonacci sayısını 1000000007'ye bölümünden kalanı olarak bulun (F0 = 0, F1 = 1).\n"
+     "Girdi: tek satırda n (0 ≤ n ≤ 100000000). Çıktı: F(n) mod 1000000007.",
+     "int_n", list(range(20, 41, 2)), "O(n)", "O(1)",
+     [(f"{n}\n", f"{_fib_mod(n)}\n") for n in S3_TESTS]),
+]
+CODE_POINTS = 20
+CODE_EXAM_TITLE = "Final Demo — Kod Sınavı"
+CODE_EXAM_MCQ_COUNT = 4
+CODE_EXAM_MCQ_POINTS = 10
 
 DEFAULT_STUDENT_COUNT = len(STUDENT_NAMES)
 
@@ -177,6 +234,45 @@ def _create_questions(session: Session) -> tuple[list[Question], list[Question]]
     return mcqs, classics
 
 
+def _create_code_questions(session: Session) -> list[Question]:
+    category = Category(name=CAT_CODE)
+    session.add(category)
+    questions = []
+    for text, generator, sizes, time_cx, space_cx, tests in CODE_QUESTIONS:
+        question = Question(type="code", text=text, category=category, default_points=CODE_POINTS)
+        question.code_question = CodeQuestion(
+            starter_code=STARTER_CODE, expected_time_complexity=time_cx,
+            expected_space_complexity=space_cx, input_generator=generator,
+            sizes_json=json.dumps(sizes), time_limit_ms=config.DEFAULT_TIME_LIMIT_MS,
+            memory_limit_mb=config.DEFAULT_MEMORY_LIMIT_MB,
+        )
+        question.test_cases = [
+            TestCase(input=inp, expected_output=out, is_hidden=i >= 2, order_index=i)
+            for i, (inp, out) in enumerate(tests)
+        ]
+        questions.append(question)
+    session.add_all(questions)
+    return questions
+
+
+def _create_code_exam(
+    session: Session, instructor: User, school_class: SchoolClass,
+    code_questions: list[Question], mcqs: list[Question],
+) -> None:
+    session.flush()
+    exam = Exam(
+        title=CODE_EXAM_TITLE, school_class=school_class, duration_minutes=30, status="draft",
+        weight_tests=0.7, weight_complexity=0.3, created_by=instructor.id,
+    )
+    session.add(exam)
+    items = [(q, CODE_POINTS) for q in code_questions]
+    items += [(q, CODE_EXAM_MCQ_POINTS) for q in mcqs[:CODE_EXAM_MCQ_COUNT]]
+    exam.exam_questions = [
+        ExamQuestion(question_id=q.id, points=points, order_index=i)
+        for i, (q, points) in enumerate(items)
+    ]
+
+
 def _create_draft_exam(
     session: Session, instructor: User, school_class: SchoolClass,
     mcqs: list[Question], classics: list[Question],
@@ -208,6 +304,8 @@ def seed(
     instructor, class_a = _create_users(session, student_count, hashes)
     mcqs, classics = _create_questions(session)
     _create_draft_exam(session, instructor, class_a, mcqs, classics)
+    code_questions = _create_code_questions(session)
+    _create_code_exam(session, instructor, class_a, code_questions, mcqs)
 
 
 def load_demo_data(student_count: int = DEFAULT_STUDENT_COUNT) -> dict[str, int]:

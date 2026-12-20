@@ -8,6 +8,8 @@
   Bu dosya sadece mesajları alır, servisi çağırır ve cevabı/yayını gönderir.
 - Veri tabanı işleri asyncio.to_thread ile ayrı thread'de yapılır; böylece bir öğrencinin
   kaydı diğerlerini bekletmez.
+- Kod çalıştırma/ölçme/puanlama uzun sürer; bunlar asyncio.to_thread ile DEĞİL, ayrı executor'larla
+  yapılır (docs/PROMPTLAR_FINAL.md K9). Yoksa sırada bekleyen ölçümler cevap kayıtlarını geciktirirdi.
 - Arayüze haber vermek için ServerObserver kullanılır. DİKKAT: observer metotları
   sunucu thread'inde çağrılır; Qt tarafı bunları Signal'e çevirmelidir
   (bkz. instructor_app/server_bridge.py).
@@ -23,16 +25,20 @@ import asyncio
 import contextlib
 import logging
 import threading
+import time
 from collections.abc import Awaitable, Callable, Coroutine
-from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Protocol, TypeVar
 
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
+from evaluator.compiler import CompilerMissingError
+from evaluator.runner import EvaluationCancelled
 from server.db.models import utcnow
-from server.services import exam_session, grading
+from server.services import code_eval, exam_session, grading
 from server.services.auth import authenticate
 from server.services.event_log import Event, log_event
 from server.services.exam_session import ExamSessionError, FinishedExam
@@ -45,9 +51,13 @@ from shared.protocol import (
     FocusLostRequest,
     LoginOk,
     LoginRequest,
+    MeasureCodeRequest,
+    MeasureResult,
     MsgType,
     Pong,
     ProtocolError,
+    RunCodeRequest,
+    RunResult,
     SaveAnswerRequest,
     SaveOk,
     SubmitOk,
@@ -63,6 +73,7 @@ logger = logging.getLogger(__name__)
 
 # Aynı öğrenci başka yerden girince eski bağlantıyı bu kodla kapatırız.
 CLOSE_DUPLICATE_SESSION = 4001
+CLOSE_ACCOUNT_CHANGED = 4002
 
 # Süresi dolan sınav kontrolü bu aralıkla yapılır (saniye).
 EXAM_TICK_SEC = 1.0
@@ -108,6 +119,17 @@ class ServerObserver(Protocol):
 
     def on_focus_lost(self, student: ConnectedStudent, exam_id: int) -> None: ...
 
+    # Sunucu açılırken gcc bulunamadı: kod soruları değerlendirilemeyecek.
+    def on_evaluator_missing(self) -> None: ...
+
+
+@dataclass
+class CodeSlot:
+    """Bir öğrencinin run_code (veya measure_code) hakkı: aynı anda tek iş, işler arası bekleme süresi."""
+
+    busy: bool = False
+    last_request: float | None = None  # time.monotonic()
+
 
 @dataclass
 class ClientState:
@@ -116,6 +138,7 @@ class ClientState:
     websocket: ServerConnection
     ip: str
     student: ConnectedStudent | None = None  # giriş yapınca dolar
+    login_ready: bool = False  # login_ok gönderilmeden sınav olayı yollanmaz
     extra: dict = field(default_factory=dict)  # ileride modüller kendi verilerini koyabilir
 
     async def send(self, text: str) -> None:
@@ -142,7 +165,7 @@ class WsServer:
         self.port = port  # port=0 verilirse start() sonrası gerçek port yazılır
         self.clock = clock  # "şu an" — testler sahte saat verir
         self.tick_interval = tick_interval
-        self._sessions: dict[str, ClientState] = {}  # username -> bağlantı
+        self._sessions: dict[int, ClientState] = {}  # user_id -> bağlantı
         self._lock = threading.Lock()                # _sessions Qt thread'inden de okunur
         self._thread: threading.Thread | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -150,6 +173,12 @@ class WsServer:
         self._ready = threading.Event()
         self._start_error: OSError | None = None
         self._background_tasks: set[asyncio.Task] = set()  # çöp toplayıcı silmesin diye
+        # (öğrenci id, "run" | "measure") -> hak. Bağlantıya değil öğrenciye bağlı: yeniden
+        # bağlanmak bekleme süresini sıfırlamaz. Sadece sunucu thread'i kullanır.
+        self._code_slots: dict[tuple[int, str], CodeSlot] = {}
+        # Puanlama sırası: kâğıtlar tek tek puanlanır. Bu thread ağır iş yapmaz; derleme, test ve
+        # ölçümü code_eval'deki executor'lara verip sonuçlarını bekler.
+        self._grading_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="Puanlama")
 
     # ------------------------------------------------------------------
     # Başlatma / durdurma (Qt thread'inden çağrılır)
@@ -165,8 +194,8 @@ class WsServer:
             raise self._start_error
 
     def stop(self) -> None:
-        """Tüm bağlantıları kapatıp sunucuyu durdurur."""
-        if self._loop is not None and self._stop_future is not None:
+        """Tüm bağlantıları kapatıp sunucuyu durdurur. Zaten durmuşsa bir şey yapmaz."""
+        if self._loop is not None and self._stop_future is not None and not self._loop.is_closed():
             self._loop.call_soon_threadsafe(self._finish)
         if self._thread is not None:
             self._thread.join(timeout=5)
@@ -215,6 +244,10 @@ class WsServer:
     async def _main(self) -> None:
         self._loop = asyncio.get_running_loop()
         self._stop_future = self._loop.create_future()
+        code_eval.start()
+        if not code_eval.compiler_available():
+            logger.warning("gcc bulunamadı: kod soruları değerlendirilemeyecek")
+            self.notify("on_evaluator_missing")  # start() dönmeden önce: arayüz açılırken bilsin
         try:
             async with serve(
                 self._handle_connection, self.host, self.port, max_size=config.MAX_MESSAGE_BYTES
@@ -227,7 +260,9 @@ class WsServer:
                 ticker.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await ticker
+                code_eval.shutdown()  # çalışan C programı öldürülür, kuyruk iptal edilir
                 await self._finish_background_tasks()
+                self._grading_executor.shutdown(wait=False, cancel_futures=True)
         except OSError as exc:
             self._start_error = exc
             self._ready.set()
@@ -253,6 +288,8 @@ class WsServer:
                     ErrorCode.NOT_AUTHENTICATED, "Önce giriş yapmalısınız.", msg_id
                 )
                 return
+            if client.student is not None and not self._is_current(client):
+                return  # öğrenci başka yerden girdi; kapanmakta olan eski bağlantı artık işlem yapamaz
             handler = HANDLERS.get(envelope.type)
             if handler is None:
                 await client.send_error(
@@ -277,9 +314,9 @@ class WsServer:
     async def register(self, client: ClientState, student: ConnectedStudent) -> None:
         """Girişi kaydeder. Aynı öğrenci başka yerden bağlıysa eski bağlantıyı kapatır."""
         with self._lock:
-            old = self._sessions.get(student.username)
+            old = self._sessions.get(student.user_id)
             client.student = student
-            self._sessions[student.username] = client
+            self._sessions[student.user_id] = client
         if old is not None and old is not client:
             await self.log(
                 Event.DUPLICATE_SESSION, username=student.username, ip=client.ip,
@@ -292,14 +329,20 @@ class WsServer:
             self.notify("on_student_disconnected", old.student)
         self.notify("on_student_connected", student)
 
+    def _is_current(self, client: ClientState) -> bool:
+        """Bu bağlantı, öğrencinin güncel (en son giriş yaptığı) oturumu mu?"""
+        assert client.student is not None
+        with self._lock:
+            return self._sessions.get(client.student.user_id) is client
+
     async def _unregister(self, client: ClientState) -> None:
         if client.student is None:
             return
         with self._lock:
             # Yerine yeni bağlantı geçtiyse (duplicate) kaydı silme.
-            if self._sessions.get(client.student.username) is not client:
+            if self._sessions.get(client.student.user_id) is not client:
                 return
-            del self._sessions[client.student.username]
+            del self._sessions[client.student.user_id]
         self.notify("on_student_disconnected", client.student)
         await self.log(Event.DISCONNECTED, username=client.student.username, ip=client.ip)
 
@@ -307,7 +350,7 @@ class WsServer:
         with self._lock:
             return [
                 c for c in self._sessions.values()
-                if c.student is not None and c.student.class_id == class_id
+                if c.login_ready and c.student is not None and c.student.class_id == class_id
             ]
 
     # ------------------------------------------------------------------
@@ -323,9 +366,16 @@ class WsServer:
         return started.ends_at
 
     async def _send_exam_start_to_class(self, class_id: int, exam_id: int) -> None:
-        for client in self._clients_in_class(class_id):
+        # Üyelik girişten sonra değişebilir; servis güncel sınıfı doğrular.
+        with self._lock:
+            clients = [client for client in self._sessions.values() if client.login_ready]
+        for client in clients:
             try:
                 await self.send_exam_start(client, exam_id)
+            except ExamSessionError as error:
+                if error.code == ErrorCode.NOT_AUTHENTICATED:
+                    self._spawn(client.websocket.close(CLOSE_ACCOUNT_CHANGED, error.message))
+                continue
             except Exception:
                 # Bir öğrencideki hata diğerlerini engellemesin; öğrenci tekrar girince sınavı alır.
                 logger.exception("exam_start gönderilemedi (%s)", client.student)
@@ -369,7 +419,7 @@ class WsServer:
         for item in finished.auto_submitted:
             await self.log(
                 Event.AUTO_SUBMITTED, username=item.username, exam_id=finished.exam_id,
-                detail=finished.reason,
+                detail=finished.reason, at=item.submitted_at,
             )
             self.notify("on_submitted", item.username, finished.exam_id, True)
         message = encode(MsgType.EXAM_END, ExamEnd(exam_id=finished.exam_id, reason=finished.reason))
@@ -381,17 +431,23 @@ class WsServer:
     async def send_exam_start(self, client: ClientState, exam_id: int) -> None:
         """Öğrenciyi sınava sokar ve exam_start (kayıtlı cevaplarla) gönderir."""
         assert client.student is not None
-        exam_start = await asyncio.to_thread(
-            exam_session.join_exam, exam_id, client.student.user_id, client.ip, self.clock()
+        if not client.login_ready or not self._is_current(client):
+            return
+        exam_start, identity, class_id, class_name = await asyncio.to_thread(
+            exam_session.join_exam_for_connection, exam_id, client.student.user_id,
+            client.student.username, client.ip, self.clock()
         )
-        await client.send(encode(MsgType.EXAM_START, exam_start))
+        if self._is_current(client):
+            client.student = replace(client.student, class_id=class_id, class_name=class_name)
+            # Bağımsız exam_start olayının sabit kimliği, yedeğin doğru sınava ait olmasını sağlar.
+            await client.send(encode(MsgType.EXAM_START, exam_start, "exam:" + identity))
 
     # ------------------------------------------------------------------
     # Yardımcılar
     # ------------------------------------------------------------------
 
     def grade_in_background(self, submission_ids: list[int]) -> None:
-        """Puanlamayı arka planda, sırayla yapar. Bir hata diğerlerini durdurmaz."""
+        """Puanlamayı arka planda, tek tek yapar. Bir hata diğerlerini durdurmaz."""
         if submission_ids:
             self._spawn(self._grade_all(submission_ids))
 
@@ -416,15 +472,34 @@ class WsServer:
             task.cancel()  # kalanlar bir sonraki açılışta _grade_leftovers ile puanlanır
 
     async def _grade_all(self, submission_ids: list[int]) -> None:
+        loop = asyncio.get_running_loop()
         for submission_id in submission_ids:
             try:
-                await asyncio.to_thread(grading.grade_submission, submission_id)
+                await loop.run_in_executor(self._grading_executor, grading.grade_submission, submission_id)
+            except EvaluationCancelled:
+                logger.info("Sunucu kapanıyor; kâğıt %s sonraki açılışta puanlanacak", submission_id)
             except Exception:
                 logger.exception("Puanlama hatası (submission %s)", submission_id)
 
-    async def log(self, event: str, **fields: Any) -> None:
+    def take_code_slot(self, student_id: int, kind: str, cooldown_sec: float) -> CodeSlot:
+        """Öğrencinin çalıştırma/ölçme hakkını alır; önceki iş sürüyorsa veya çok erkense RUN_BUSY.
+
+        İş bitince çağıran `slot.busy = False` yapar.
+        """
+        slot = self._code_slots.setdefault((student_id, kind), CodeSlot())
+        now = time.monotonic()
+        too_early = slot.last_request is not None and now - slot.last_request < cooldown_sec
+        if slot.busy or too_early:
+            raise ExamSessionError(
+                ErrorCode.RUN_BUSY,
+                "Önceki işlem bitmeden veya bekleme süresi dolmadan tekrar çalıştırılamaz.",
+            )
+        slot.busy, slot.last_request = True, now
+        return slot
+
+    async def log(self, event: str, at: datetime | None = None, **fields: Any) -> None:
         """Olayı ayrı thread'de loglar (dosya + veri tabanı yazması döngüyü bekletmesin)."""
-        await asyncio.to_thread(log_event, event, at=self.clock(), **fields)
+        await asyncio.to_thread(log_event, event, at=at or self.clock(), **fields)
 
     def notify(self, method: str, *args: Any) -> None:
         """Observer'a haber verir. Observer'da bu metot yoksa veya hata verirse atlanır."""
@@ -497,6 +572,7 @@ async def handle_login(server: WsServer, client: ClientState, envelope: Envelope
         id=user.id, username=user.username, full_name=user.full_name, class_name=class_name
     )
     await client.send(encode(MsgType.LOGIN_OK, LoginOk(user=user_info), envelope.id))
+    client.login_ready = True
 
     # Sınav başladıktan sonra giren veya bağlantısı kopup geri gelen öğrenci:
     # exam_start kayıtlı cevaplarıyla birlikte tekrar gönderilir.
@@ -551,6 +627,76 @@ async def handle_focus_lost(server: WsServer, client: ClientState, envelope: Env
     server.notify("on_focus_lost", client.student, request.exam_id)
 
 
+async def handle_run_code(server: WsServer, client: ClientState, envelope: Envelope) -> None:
+    """Derle ve Test Et. Kontroller burada, asıl iş arka planda; bağlantı döngüsü beklemez (K9)."""
+    request = parse_payload(envelope)
+    assert isinstance(request, RunCodeRequest) and client.student is not None
+    student_id = client.student.user_id
+    await asyncio.to_thread(
+        exam_session.check_can_run_code, student_id, request.exam_id, request.question_id, server.clock()
+    )
+    slot = server.take_code_slot(student_id, "run", config.RUN_COOLDOWN_SEC)
+
+    def job() -> RunResult:
+        return code_eval.run_for_student(code_eval.load_spec(request.question_id), request.code)
+
+    server._spawn(_run_code_job(client, envelope.id, slot, code_eval.run_executor, job, MsgType.RUN_RESULT))
+
+
+async def handle_measure_code(server: WsServer, client: ClientState, envelope: Envelope) -> None:
+    """Karmaşıklığı Ölç. Ölçümler tek tek yapıldığı için sıra beklenebilir."""
+    request = parse_payload(envelope)
+    assert isinstance(request, MeasureCodeRequest) and client.student is not None
+    if not config.STUDENT_MEASURE_ENABLED:
+        await client.send_error(
+            ErrorCode.MEASURE_DISABLED,
+            "Karmaşıklık ölçümü şu an kapalı; kodun gönderildikten sonra yine değerlendirilecek.",
+            envelope.id,
+        )
+        return
+    student_id = client.student.user_id
+
+    def check() -> None:
+        exam_session.check_can_run_code(student_id, request.exam_id, request.question_id, server.clock())
+
+    await asyncio.to_thread(check)
+    slot = server.take_code_slot(student_id, "measure", config.MEASURE_COOLDOWN_SEC)
+
+    def job() -> MeasureResult:
+        check()  # sıra beklerken sınav bitmiş veya gönderilmiş olabilir; boşuna ölçme
+        return code_eval.measure_for_student(code_eval.load_spec(request.question_id), request.code)
+
+    server._spawn(
+        _run_code_job(client, envelope.id, slot, code_eval.measure_executor, job, MsgType.MEASURE_RESULT)
+    )
+
+
+async def _run_code_job(
+    client: ClientState, msg_id: str | None, slot: CodeSlot, executor: ThreadPoolExecutor,
+    job: Callable[[], RunResult | MeasureResult], reply_type: str,
+) -> None:
+    """İşi executor'da çalıştırır, sonucu (veya hatayı) isteğin id'siyle gönderir."""
+    try:
+        if code_eval.is_stopped():
+            return
+        try:
+            result = await asyncio.get_running_loop().run_in_executor(executor, job)
+        finally:
+            slot.busy = False
+        await client.send(encode(reply_type, result, msg_id))
+    except EvaluationCancelled:
+        pass  # sunucu kapanıyor
+    except ExamSessionError as exc:
+        await client.send_error(exc.code, exc.message, msg_id)
+    except CompilerMissingError:
+        await client.send_error(
+            ErrorCode.COMPILER_MISSING, "Sunucuda C derleyicisi bulunamadı, eğitmene haber verin.", msg_id
+        )
+    except Exception:
+        logger.exception("Kod değerlendirilirken beklenmeyen hata")
+        await client.send_error(ErrorCode.INTERNAL, "Sunucuda beklenmeyen bir hata oluştu.", msg_id)
+
+
 async def _reject(
     server: WsServer, client: ClientState, envelope: Envelope, exam_id: int, exc: ExamSessionError
 ) -> None:
@@ -575,6 +721,8 @@ HANDLERS: dict[str, Handler] = {
     MsgType.SUBMIT: handle_submit,
     MsgType.FOCUS_LOST: handle_focus_lost,
     MsgType.PING: handle_ping,
+    MsgType.RUN_CODE: handle_run_code,
+    MsgType.MEASURE_CODE: handle_measure_code,
 }
 
 # Giriş yapmadan gönderilebilen mesaj tipleri.

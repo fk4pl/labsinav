@@ -21,3 +21,18 @@ def test_init_db_adds_missing_is_manual_column(tmp_path: Path) -> None:
 
     assert "is_manual" in {c["name"] for c in inspect(engine).get_columns("answers")}
     engine.dispose()
+
+
+def test_init_db_adds_missing_tests_json_column(tmp_path: Path) -> None:
+    db_session.configure(tmp_path / "old2.db")
+    engine = db_session.get_engine()
+    db_session.init_db()
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE code_results DROP COLUMN tests_json"))
+    assert "tests_json" not in {c["name"] for c in inspect(engine).get_columns("code_results")}
+
+    db_session.init_db()
+    db_session.init_db()
+
+    assert "tests_json" in {c["name"] for c in inspect(engine).get_columns("code_results")}
+    engine.dispose()

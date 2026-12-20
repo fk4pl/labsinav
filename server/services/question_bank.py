@@ -11,6 +11,7 @@ buradaki fonksiyonları çağırır. Fonksiyonlar ORM nesnesi değil, basit veri
 - Hatalar QuestionBankError ile, kullanıcıya gösterilebilir Türkçe mesajla bildirilir.
 """
 
+import json
 import math
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -22,20 +23,27 @@ from sqlalchemy.orm import Session, selectinload
 from server.db.models import (
     Category,
     ClassicAcceptedAnswer,
+    CodeQuestion,
     Exam,
     ExamQuestion,
     Question,
     QuestionOption,
+    TestCase,
     utcnow,
 )
 from server.db.session import get_session, write_session
 from shared import config
-from shared.protocol import OptionForStudent, QuestionForStudent
+from evaluator import generators
+from shared.protocol import OptionForStudent, QuestionForStudent, SampleTest
 
 MIN_OPTIONS = 2
 MAX_OPTIONS = 6
 PREVIEW_LENGTH = 80
 MAX_CATEGORY_NAME = 100
+MIN_SIZES = 3
+MAX_SIZES = 20
+MAX_STARTER_CODE_LENGTH = 100_000  # SaveAnswerRequest.code ve öğrenci kod editörü sınırı.
+DEFAULT_STARTER_CODE = "#include <stdio.h>\n\nint main(void) {\n    \n    return 0;\n}\n"
 
 # Arayüzde gösterilen tür adları
 TYPE_LABELS = {"mcq": "Test", "classic": "Klasik", "code": "Kod"}
@@ -62,6 +70,31 @@ class OptionDraft:
 
 
 @dataclass
+class TestCaseDraft:
+    """Kod sorusunun bir test case'i."""
+
+    __test__ = False  # pytest bu sınıfı test sınıfı sanmasın
+
+    input: str
+    expected_output: str
+    is_hidden: bool = False
+
+
+@dataclass
+class CodeDraft:
+    """Kod sorusuna özgü bilgiler (sadece type == 'code')."""
+
+    starter_code: str = DEFAULT_STARTER_CODE
+    expected_time: str = ""
+    expected_space: str = ""
+    input_generator: str = ""
+    sizes: list[int] = field(default_factory=list)
+    time_limit_ms: int = config.DEFAULT_TIME_LIMIT_MS
+    memory_limit_mb: int = config.DEFAULT_MEMORY_LIMIT_MB
+    test_cases: list[TestCaseDraft] = field(default_factory=list)
+
+
+@dataclass
 class QuestionDraft:
     """Kaydedilmek istenen soru (yeni veya düzenlenen)."""
 
@@ -71,6 +104,7 @@ class QuestionDraft:
     default_points: float
     options: list[OptionDraft] = field(default_factory=list)        # sadece mcq
     accepted_answers: list[str] = field(default_factory=list)       # sadece classic
+    code: CodeDraft | None = None                                   # sadece code
 
 
 @dataclass(frozen=True)
@@ -146,7 +180,7 @@ def validate_draft(draft: QuestionDraft) -> list[str]:
         if not _clean_answers(draft.accepted_answers):
             errors.append("En az bir kabul edilen cevap girin.")
     elif draft.type == "code":
-        errors.append("Kod soruları Final'de eklenecek.")
+        errors.extend(validate_code(draft.code))
     else:
         errors.append("Geçersiz soru türü.")
     return errors
@@ -166,6 +200,57 @@ def _validate_options(options: list[OptionDraft]) -> list[str]:
     if correct_count != 1:
         errors.append("Tam olarak bir doğru şık işaretleyin.")
     return errors
+
+
+def validate_code(code: CodeDraft | None) -> list[str]:
+    """Kod sorusunun testleri, karmaşıklık ve boyut ayarlarındaki hatalar (Türkçe liste)."""
+    if code is None:
+        return ["Kod sorusunun bilgileri eksik."]
+    errors: list[str] = []
+    if len(code.starter_code) > MAX_STARTER_CODE_LENGTH:
+        errors.append("Başlangıç kodu en fazla 100.000 karakter olabilir.")
+    errors.extend(_validate_tests(code.test_cases))
+    if code.expected_time not in config.COMPLEXITY_CLASSES:
+        errors.append("Beklenen zaman karmaşıklığını seçin.")
+    if code.expected_space not in config.SPACE_COMPLEXITY_CLASSES:
+        errors.append("Beklenen bellek karmaşıklığını seçin.")
+    errors.extend(_validate_sizes(code.input_generator, code.sizes))
+    low, high = config.TIME_LIMIT_RANGE_MS
+    if not low <= code.time_limit_ms <= high:
+        errors.append(f"Süre sınırı {low} ile {high} ms arasında olmalı.")
+    low, high = config.MEMORY_LIMIT_RANGE_MB
+    if not low <= code.memory_limit_mb <= high:
+        errors.append(f"Bellek sınırı {low} ile {high} MB arasında olmalı.")
+    return errors
+
+
+def _validate_tests(tests: list[TestCaseDraft]) -> list[str]:
+    if not tests:
+        return ["En az bir test ekleyin."]
+    errors: list[str] = []
+    if all(t.is_hidden for t in tests):
+        errors.append("En az bir test görünür olmalı (öğrenci örnek görsün).")
+    if any(not t.expected_output.strip() for t in tests):
+        errors.append("Testlerin beklenen çıktısı boş olamaz.")
+    inputs = [t.input.strip() for t in tests]
+    if len(set(inputs)) != len(inputs):  # gizli girdi görünür testte açığa çıkar veya çıktılar çelişir
+        errors.append("Aynı girdiye sahip iki test olamaz.")
+    return errors
+
+
+def _validate_sizes(generator: str, sizes: list[int]) -> list[str]:
+    if generator not in config.INPUT_GENERATORS:
+        return ["Girdi üretecini seçin."]
+    if not MIN_SIZES <= len(sizes) <= MAX_SIZES:
+        return [f"Boyut sayısı {MIN_SIZES} ile {MAX_SIZES} arasında olmalı."]
+    if any(b <= a for a, b in zip(sizes, sizes[1:])):
+        return ["Boyutlar kesin artan olmalı (ör. 1000, 2000, 4000)."]
+    try:
+        generators.check_size(generator, sizes[0])
+        generators.check_size(generator, sizes[-1])
+    except ValueError as error:
+        return [str(error)]
+    return []
 
 
 def _clean_answers(answers: list[str]) -> list[str]:
@@ -242,6 +327,7 @@ def get_question(question_id: int) -> QuestionDetail:
             default_points=question.default_points,
             options=[OptionDraft(o.text, o.is_correct) for o in question.options],
             accepted_answers=[a.answer for a in question.accepted_answers],
+            code=_code_draft(question),
         )
         return QuestionDetail(
             id=question.id,
@@ -249,6 +335,25 @@ def get_question(question_id: int) -> QuestionDetail:
             is_archived=question.is_archived,
             used_in_started_exam=_is_used_in_started_exam(session, question_id),
         )
+
+
+def _code_draft(question: Question) -> CodeDraft | None:
+    """Veri tabanındaki kod sorusu bilgilerini taslağa çevirir (kod sorusu değilse None)."""
+    info = question.code_question
+    if question.type != "code" or info is None:
+        return None
+    return CodeDraft(
+        starter_code=info.starter_code or "",
+        expected_time=info.expected_time_complexity or "",
+        expected_space=info.expected_space_complexity or "",
+        input_generator=info.input_generator or "",
+        sizes=json.loads(info.sizes_json) if info.sizes_json else [],
+        time_limit_ms=info.time_limit_ms,
+        memory_limit_mb=info.memory_limit_mb,
+        test_cases=[
+            TestCaseDraft(t.input, t.expected_output, t.is_hidden) for t in question.test_cases
+        ],
+    )
 
 
 def preview_question(question_id: int) -> QuestionForStudent:
@@ -259,9 +364,15 @@ def preview_question(question_id: int) -> QuestionForStudent:
             OptionForStudent(id=o.id, text=o.text, order_index=o.order_index)
             for o in question.options
         ] if question.type == "mcq" else []
+        code = _code_draft(question)
         return QuestionForStudent(
             id=question.id, type=question.type, text=question.text,
             points=question.default_points, order_index=0, options=options,
+            starter_code=code.starter_code if code else None,
+            sample_tests=[
+                SampleTest(input=t.input, expected_output=t.expected_output)
+                for t in (code.test_cases if code else []) if not t.is_hidden
+            ],
         )
 
 
@@ -326,17 +437,37 @@ def _apply_draft(question: Question, draft: QuestionDraft) -> None:
     question.text = draft.text.strip("\n")
     question.category_id = draft.category_id
     question.default_points = draft.default_points
+    question.options = []
+    question.accepted_answers = []
+    question.code_question = None
+    question.test_cases = []
     if draft.type == "mcq":
         question.options = [
             QuestionOption(text=o.text.strip(), is_correct=o.is_correct, order_index=i)
             for i, o in enumerate(draft.options)
         ]
-        question.accepted_answers = []
-    else:
-        question.options = []
+    elif draft.type == "classic":
         question.accepted_answers = [
             ClassicAcceptedAnswer(answer=a) for a in _clean_answers(draft.accepted_answers)
         ]
+    else:
+        _apply_code(question, draft.code)
+
+
+def _apply_code(question: Question, code: CodeDraft) -> None:
+    question.code_question = CodeQuestion(
+        starter_code=code.starter_code,
+        expected_time_complexity=code.expected_time,
+        expected_space_complexity=code.expected_space,
+        input_generator=code.input_generator,
+        sizes_json=json.dumps(code.sizes),
+        time_limit_ms=code.time_limit_ms,
+        memory_limit_mb=code.memory_limit_mb,
+    )
+    question.test_cases = [
+        TestCase(input=t.input, expected_output=t.expected_output, is_hidden=t.is_hidden, order_index=i)
+        for i, t in enumerate(code.test_cases)
+    ]
 
 
 def delete_question(question_id: int) -> Literal["deleted", "archived"]:
@@ -371,6 +502,9 @@ def duplicate_question(question_id: int) -> int:
             ],
             accepted_answers=[ClassicAcceptedAnswer(answer=a.answer) for a in original.accepted_answers],
         )
+        code = _code_draft(original)
+        if code is not None:
+            _apply_code(copy, code)
         session.add(copy)
         session.flush()
         return copy.id

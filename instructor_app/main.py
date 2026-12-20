@@ -27,6 +27,8 @@ from instructor_app.ui.logs import LogsPage
 from instructor_app.ui.question_bank import QuestionBankPage
 from instructor_app.ui.results import ResultsPage
 from instructor_app.ui.students import StudentsPage
+from evaluator.compiler import compile_c, find_gcc
+from evaluator.runner import TestCaseSpec, RunLimits, run_tests
 from server.db.models import User
 from server.db.session import configure as configure_db
 from server.db.session import get_engine, init_db
@@ -37,7 +39,7 @@ from server.services import exam_admin
 from shared import config
 from shared.app_errors import install_error_handler, setup_logging
 from shared.python_check import warn_if_unsupported_python
-from shared.theme import STYLESHEET
+from shared.theme import STYLESHEET, apply_light_theme, use_turkish_buttons
 
 STATUS_UPDATE_MS = 250  # durum çubuğu (bağlı öğrenci sayısı) en fazla bu aralıkla yenilenir
 
@@ -74,6 +76,8 @@ class MainWindow(QMainWindow):
 
         self.status_label = QLabel()
         self.statusBar().addWidget(QLabel(f"Eğitmen: {user.full_name}"))
+        if bridge.evaluator_missing:
+            self.statusBar().addPermanentWidget(self._compiler_warning())
         self.statusBar().addPermanentWidget(self.status_label)
         self.update_status()
 
@@ -84,6 +88,13 @@ class MainWindow(QMainWindow):
         self.status_timer.timeout.connect(self.update_status)
         bridge.student_connected.connect(self.on_student_changed)
         bridge.student_disconnected.connect(self.on_student_changed)
+
+    @staticmethod
+    def _compiler_warning() -> QLabel:
+        label = QLabel("C derleyicisi bulunamadı")
+        label.setObjectName("error")  # kırmızı yazı (shared/theme.py)
+        label.setToolTip("Bu bilgisayarda gcc yok: kod soruları çalıştırılamaz ve puanlanamaz.")
+        return label
 
     def change_password(self) -> None:
         dialog = ChangePasswordDialog(self.user.id, self)
@@ -168,14 +179,33 @@ def smoke_test() -> int:
         dialog = LoginDialog()
         dialog.deleteLater()
         get_engine().dispose()  # Windows: geçici dosya silinebilsin
+    if not _compiler_works():
+        return 1
     logging.info("Duman testi başarılı")
     return 0
+
+
+def _compiler_works() -> bool:
+    """gcc varsa küçük bir programı derleyip çalıştırır. gcc'nin olmaması hata değildir (sonradan eklenebilir)."""
+    gcc = find_gcc()
+    logging.info("gcc: %s", gcc or "bulunamadı")
+    if gcc is None:
+        return True
+    with compile_c('#include <stdio.h>\nint main(void) { printf("42\\n"); return 0; }\n') as compiled:
+        if not compiled.ok:
+            logging.error("Deneme programı derlenemedi: %s", compiled.output)
+            return False
+        outcome = run_tests(compiled.exe_path, [TestCaseSpec("", "42")], RunLimits())[0]
+    logging.info("Deneme programı: %s", outcome.status)
+    return outcome.status == "passed"
 
 
 def main(argv: list[str] | None = None) -> int:
     setup_logging("instructor")
     args = parse_args(sys.argv[1:] if argv is None else argv)
     app = QApplication.instance() or QApplication(sys.argv)
+    apply_light_theme(app)
+    use_turkish_buttons(app)
     app.setApplicationName("LabSınav Eğitmen")
     app.setStyleSheet(STYLESHEET)
     if args.smoke_test:

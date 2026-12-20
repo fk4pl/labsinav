@@ -1,4 +1,4 @@
-# II. Yöntem — Algoritma 1 ve 2 (TASLAK, Kişi 3)
+# II. Yöntem — Algoritma 1 ve 2
 
 Bu dosyadaki iki algoritma II-D ve II-E bölümlerinde (`04_sure_puanlama.md`) "Algoritma 1'de" ve
 "Algoritma 2'de" diye atıf yapılan pseudocode'lardır. Her algoritma için iki sürüm verilmiştir:
@@ -156,43 +156,3 @@ GİRDİ: cevap, soru, tamPuan (sınavdaki puan)
 
 Not: Kodda puan tek satırda `tam puan if doğru else 0` biçiminde verilir. Pseudocode'da 45 karakter
 sınırında 20 satıra sığması için "önce 0, doğruysa tam puan" kalıbı kullanılmıştır; sonuç aynıdır.
-
----
-
-## Pseudocode satırlarının koddaki karşılıkları
-
-### Algoritma 1
-
-| Satır | Pseudocode | Kod (dosya:satır) |
-|---|---|---|
-| 1 | HER saniye İÇİN | `server/net/ws_server.py:358` (`while True`), `:365` (bekleme), `:68` (`EXAM_TICK_SEC = 1.0`); döngü açılışta başlar `:223` |
-| 2 | şimdi ← sunucu saati | `server/net/ws_server.py:360` (`self.clock()`) |
-| 3 | adaylar ← … (kilitsiz) | `server/services/exam_session.py:135-139` (`get_session`, kilit yok) |
-| 4 | adaylardaki HER sınav | `server/services/exam_session.py:141` |
-| 5 | KİLİT AL; tekrar oku | `server/services/exam_session.py:142-143`; kilit: `server/db/session.py:31`, `:117-125` |
-| 6 | tekrar kontrol | `server/services/exam_session.py:144-145` |
-| 7 | gönderilmemiş HER öğrenciKaydı | `server/services/exam_session.py:152-157` (`status == "in_progress"`) |
-| 8 | durum ← "submitted" | `server/services/exam_session.py:158` |
-| 9 | zaman ← sınav.bitiş | `server/services/exam_session.py:159`; bitiş saati verilir: `:146` |
-| 10 | otomatik ← DOĞRU | `server/services/exam_session.py:160` |
-| 12 | sınav.durum ← "finished" | `server/services/exam_session.py:161` |
-| 14 | KİLİDİ BIRAK (commit) | `server/db/session.py:109` (commit, iç `get_session` bloğu `:124` biter), ardından `:123` `with _write_lock` bloğundan çıkılınca kilit bırakılır |
-| 16 | bitirilen HER sınav | `server/net/ws_server.py:361-362`; liste: `server/services/exam_session.py:140`, `:146-147` |
-| 17 | logla; exam_end yolla | `server/net/ws_server.py:369-373` (log), `:375-377` (exam_end); arayüze bildirim `:374`, `:378` → `instructor_app/server_bridge.py:30-34` |
-| 18 | arka planda PUANLA | `server/net/ws_server.py:379` → `:393-396` → `:418-423` → `server/services/grading.py:75` (`grade_submission`) |
-
-### Algoritma 2
-
-| Satır | Pseudocode | Kod (dosya:satır) |
-|---|---|---|
-| 1-3 | metin boşsa "" | `server/services/grading.py:50-51` |
-| 4 | NFC | `server/services/grading.py:54` |
-| 5-6 | Türkçe I/İ + küçük harf | `server/services/grading.py:55` → `server/services/question_bank.py:450-452` (`turkish_lower`) |
-| 7 | boşlukları sadeleştir | `server/services/grading.py:56` |
-| 8 | sondaki noktalama + boşluk | `server/services/grading.py:57`; işaretler `:27` |
-| 9 | DÖNDÜR metin | `server/services/grading.py:57` |
-| 10-12 | is_manual ise dokunma | `server/services/grading.py:88-90` (`grade_submission` içinde; `_grade_answer` sadece elle puanlanmamış cevaplar için çağrılır) |
-| 13 | verilen ← NORMALIZE | `server/services/grading.py:65` |
-| 14 | kabuller ← NORMALIZE | `server/services/grading.py:66` |
-| 15-16 | cevap.doğru | `server/services/grading.py:67`; yazılması `:96-97` |
-| 17-20 | puan | `server/services/grading.py:98-101` |

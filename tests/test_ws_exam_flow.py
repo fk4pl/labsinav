@@ -6,7 +6,10 @@ Sunucunun süre kontrolü (ticker) testlerde 0.05 sn'de bir çalışır.
 
 import json
 import threading
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -16,8 +19,21 @@ from websockets.sync.client import ClientConnection, connect
 from server.db.models import Answer, EventLog, Exam, SchoolClass, Submission, User
 from server.db.session import get_session
 from server.net.ws_server import ConnectedStudent, WsServer
-from server.services import grading
+from server.services import code_eval, grading
 from server.services.auth import hash_password
+from shared import config
+from shared.protocol import MeasureResult
+from tests.code_helpers import (
+    BROKEN,
+    CORRECT,
+    HIDDEN_N,
+    LEAKY,
+    SLOW,
+    CodeExam,
+    create_code_exam,
+    needs_gcc,
+    signal_when_program_runs,
+)
 from tests.test_ws_server import wait_until
 
 T0 = datetime(2026, 11, 5, 10, 0, tzinfo=timezone.utc)
@@ -58,6 +74,9 @@ class RecordingObserver:
 
     def on_exam_finished(self, exam_id: int, reason: str) -> None:
         self.events.append(("exam_finished", exam_id, reason))
+
+    def on_evaluator_missing(self) -> None:
+        self.events.append(("evaluator_missing",))
 
 
 class GradingSpy:
@@ -409,3 +428,266 @@ def test_forty_students_save_at_the_same_time(server: WsServer, exam_id: int) ->
     assert errors == []
     with get_session() as session:
         assert session.scalar(select(func.count()).select_from(Answer)) == 40 * len(question_ids)
+
+
+# ---------------------------------------------------------------------------
+# Kod çalıştırma ve karmaşıklık ölçümü
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def code_exam(server: WsServer) -> CodeExam:
+    exam = create_code_exam(start=False)
+    server.start_exam(exam.exam_id)
+    return exam
+
+
+class BlockedMeasure:
+    """measure_for_student yerine geçer: kapı açılana kadar bekler (çok yavaş ölçüm taklidi)."""
+
+    def __init__(self) -> None:
+        self.gate = threading.Event()
+        self.calls = 0
+
+    def __call__(self, spec, code: str) -> MeasureResult:
+        self.calls += 1
+        self.gate.wait(timeout=20)
+        return MeasureResult(question_id=spec.question_id, compiled=True, time_complexity="O(1)")
+
+
+@pytest.fixture
+def blocked_measure(server: WsServer, monkeypatch: pytest.MonkeyPatch) -> Iterator[BlockedMeasure]:
+    fake = BlockedMeasure()
+    monkeypatch.setattr(code_eval, "measure_for_student", fake)
+    yield fake
+    fake.gate.set()   # sunucu kapanırken beklemesin
+
+
+def enter(ws: ClientConnection, username: str = "260101001") -> None:
+    login(ws, username)
+    recv_type(ws, "exam_start")
+
+
+def send_code(ws: ClientConnection, msg_type: str, exam: CodeExam, code: str, msg_id: str = "c1") -> None:
+    send(ws, msg_type, {"exam_id": exam.exam_id, "question_id": exam.code_id, "code": code}, msg_id)
+
+
+@needs_gcc
+def test_run_code_correct_busy_and_compile_error(
+    server: WsServer, code_exam: CodeExam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with open_client(server) as ws:
+        enter(ws)
+        send_code(ws, "run_code", code_exam, CORRECT, "c1")
+        send_code(ws, "run_code", code_exam, CORRECT, "c2")   # art arda ikinci istek
+        replies = {m["id"]: m for m in (recv(ws, 20), recv(ws, 20))}
+        assert replies["c2"]["payload"]["code"] == "RUN_BUSY"
+        assert replies["c1"]["type"] == "run_result"
+        payload = replies["c1"]["payload"]
+        assert payload["compiled"] and payload["passed"] == payload["total"] == 4
+
+        monkeypatch.setattr(config, "RUN_COOLDOWN_SEC", 60)
+        send_code(ws, "run_code", code_exam, CORRECT)         # iş bitti ama bekleme süresi dolmadı
+        assert recv(ws)["payload"]["code"] == "RUN_BUSY"
+        monkeypatch.setattr(config, "RUN_COOLDOWN_SEC", 0)
+        send_code(ws, "run_code", code_exam, BROKEN)
+        broken = recv(ws, 20)
+        assert broken["type"] == "run_result" and broken["payload"]["compiled"] is False
+        assert "error" in broken["payload"]["compile_output"]
+    with get_session() as session:
+        assert session.scalar(select(func.count()).select_from(Answer)) == 0   # run_code kaydetmez
+
+
+@needs_gcc
+def test_run_code_never_leaks_hidden_tests(server: WsServer, code_exam: CodeExam) -> None:
+    with open_client(server) as ws:
+        login(ws, "260101001")
+        start_raw = ws.recv(timeout=5)
+        send_code(ws, "run_code", code_exam, LEAKY)
+        raw = ws.recv(timeout=20)
+    assert str(HIDDEN_N) not in start_raw and str(HIDDEN_N) not in raw and str(2 * HIDDEN_N) not in raw
+    hidden = [t for t in json.loads(raw)["payload"]["tests"] if t["hidden"]]
+    assert len(hidden) == 2
+    for test in hidden:
+        assert test["message"] == "Çalışma hatası" and test["time_ms"] is None
+
+
+def test_code_requests_rejected_for_wrong_question_and_after_submit(
+    server: WsServer, code_exam: CodeExam
+) -> None:
+    with open_client(server) as ws:
+        enter(ws)
+        for msg_type in ("run_code", "measure_code"):
+            wrong = {"exam_id": code_exam.exam_id, "question_id": code_exam.mcq_id, "code": CORRECT}
+            send(ws, msg_type, wrong)
+            assert recv(ws)["payload"]["code"] == "BAD_REQUEST"
+        send(ws, "submit", {"exam_id": code_exam.exam_id})
+        assert recv(ws)["type"] == "submit_ok"
+        for msg_type in ("run_code", "measure_code"):
+            send_code(ws, msg_type, code_exam, CORRECT)
+            assert recv(ws)["payload"]["code"] == "ALREADY_SUBMITTED"
+
+
+def test_code_requests_rejected_for_other_class_and_after_time_up(
+    server: WsServer, code_exam: CodeExam, clock: FakeClock
+) -> None:
+    with open_client(server) as ws_a, open_client(server) as ws_b:
+        enter(ws_a)
+        login(ws_b, "260101016")   # B sınıfı: sınav onun değil
+        send_code(ws_b, "run_code", code_exam, CORRECT)
+        assert recv(ws_b)["payload"]["code"] == "EXAM_NOT_ACTIVE"
+        clock.advance(DURATION)
+        recv_type(ws_a, "exam_end")
+        send_code(ws_a, "run_code", code_exam, CORRECT)
+        assert recv(ws_a)["payload"]["code"] == "TIME_UP"
+
+
+def test_code_requests_without_gcc(
+    server: WsServer, code_exam: CodeExam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("evaluator.compiler.find_gcc", lambda: None)
+    with open_client(server) as ws:
+        enter(ws)
+        for msg_type in ("run_code", "measure_code"):
+            send_code(ws, msg_type, code_exam, CORRECT)
+            assert recv(ws)["payload"]["code"] == "COMPILER_MISSING"
+
+
+def test_unexpected_error_is_internal_and_frees_the_slot(
+    server: WsServer, code_exam: CodeExam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def explode(spec, code):
+        raise RuntimeError("bozuldu")
+
+    monkeypatch.setattr(code_eval, "run_for_student", explode)
+    monkeypatch.setattr(config, "RUN_COOLDOWN_SEC", 0)
+    with open_client(server) as ws:
+        enter(ws)
+        for _ in range(2):
+            send_code(ws, "run_code", code_exam, CORRECT)
+            reply = recv(ws)
+            assert reply["payload"]["code"] == "INTERNAL" and "bozuldu" not in json.dumps(reply)
+
+
+@needs_gcc
+def test_measure_code_result_then_cooldown(server: WsServer, code_exam: CodeExam) -> None:
+    with open_client(server) as ws:
+        enter(ws)
+        send_code(ws, "measure_code", code_exam, CORRECT, "m1")
+        reply = recv(ws, 30)
+        assert reply["type"] == "measure_result" and reply["id"] == "m1"
+        payload = reply["payload"]
+        assert payload["compiled"] and payload["expected_time"] == "O(1)" and payload["points"]
+        for label in ("time_complexity", "space_complexity"):
+            assert payload[label] is not None or payload["note"]
+        send_code(ws, "measure_code", code_exam, CORRECT)
+        assert recv(ws)["payload"]["code"] == "RUN_BUSY"
+
+
+def test_measure_code_disabled(
+    server: WsServer, code_exam: CodeExam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(config, "STUDENT_MEASURE_ENABLED", False)
+    with open_client(server) as ws:
+        enter(ws)
+        send_code(ws, "measure_code", code_exam, CORRECT)
+        assert recv(ws)["payload"]["code"] == "MEASURE_DISABLED"
+
+
+def test_measure_queue_does_not_block_saving(
+    server: WsServer, code_exam: CodeExam, blocked_measure: BlockedMeasure
+) -> None:
+    """10 öğrencinin ölçümü sırada beklerken cevap kayıtları (ölçümü bekleyenlerinki de) hızlı kalır.
+
+    Sunucunun varsayılan thread havuzu 4'e indirilir: ölçümler (yanlışlıkla) o havuza verilseydi
+    havuz dolar ve save_answer cevap alamazdı.
+    """
+    server._loop.call_soon_threadsafe(server._loop.set_default_executor, ThreadPoolExecutor(4))
+    save = {"exam_id": code_exam.exam_id, "question_id": code_exam.code_id, "code": CORRECT}
+    with ExitStack() as connections:   # test bitince 10 bağlantıyı da kapatır
+        clients = [connections.enter_context(open_client(server)) for _ in range(10)]
+        for i, ws in enumerate(clients):
+            enter(ws, str(260101001 + i))
+            send_code(ws, "measure_code", code_exam, CORRECT, f"m{i}")
+        assert wait_until(lambda: blocked_measure.calls == 1)
+        for ws in clients:
+            started = time.monotonic()
+            send(ws, "save_answer", save, "save")
+            reply = recv(ws)
+            assert reply["type"] == "save_ok" and reply["id"] == "save"
+            assert time.monotonic() - started < 1
+        assert blocked_measure.calls == 1  # ölçümler tek tek yapılıyor
+        blocked_measure.gate.set()
+        for i, ws in enumerate(clients):
+            reply = recv(ws)
+            assert reply["type"] == "measure_result" and reply["id"] == f"m{i}"
+
+
+def test_queued_measurement_is_skipped_after_submit(
+    server: WsServer, code_exam: CodeExam, blocked_measure: BlockedMeasure
+) -> None:
+    with open_client(server) as ws1, open_client(server) as ws2:
+        enter(ws1, "260101001")
+        enter(ws2, "260101002")
+        send_code(ws1, "measure_code", code_exam, CORRECT)
+        assert wait_until(lambda: blocked_measure.calls == 1)
+        send_code(ws2, "measure_code", code_exam, CORRECT, "m2")
+        send(ws2, "submit", {"exam_id": code_exam.exam_id}, "sub")
+        assert recv(ws2)["type"] == "submit_ok"
+        blocked_measure.gate.set()
+        reply = recv(ws2)
+        assert reply["id"] == "m2" and reply["payload"]["code"] == "ALREADY_SUBMITTED"
+    assert blocked_measure.calls == 1
+
+
+@needs_gcc
+def test_server_stops_quickly_while_measuring(
+    server: WsServer, code_exam: CodeExam, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    program_started = signal_when_program_runs(monkeypatch)
+    with open_client(server) as ws:
+        enter(ws)
+        send_code(ws, "measure_code", code_exam, SLOW)   # kesilmezse ~8 sn sürer
+        assert program_started.wait(timeout=15)
+        started = time.monotonic()
+        server.stop()
+        assert time.monotonic() - started < 4
+        assert not server._thread.is_alive()
+
+
+@pytest.mark.parametrize("has_gcc", [True, False])
+def test_observer_is_told_when_gcc_is_missing(
+    seeded_db, monkeypatch: pytest.MonkeyPatch, has_gcc: bool
+) -> None:
+    monkeypatch.setattr(code_eval, "compiler_available", lambda: has_gcc)
+    observer = RecordingObserver()
+    srv = WsServer(observer=observer, host="127.0.0.1", port=0)
+    srv.start()
+    try:
+        assert (("evaluator_missing",) in observer.events) is not has_gcc   # start() dönünce belli
+    finally:
+        srv.stop()
+
+
+def test_replaced_connection_cannot_act(server: WsServer, exam_id: int) -> None:
+    """Öğrenci ikinci yerden girince, kapanmakta olan eski bağlantının istekleri işlenmez."""
+    import asyncio
+
+    from server.net.ws_server import ClientState, ConnectedStudent
+
+    class OldSocket:
+        sent: list[str] = []
+
+        async def send(self, text: str) -> None:
+            self.sent.append(text)
+
+    student = ConnectedStudent(user_id=1, username="260101001", full_name="A", class_id=1,
+                               class_name="A", ip="x", connected_at=T0)
+    old = ClientState(websocket=OldSocket(), ip="x")
+    old.student = student
+    server._sessions[student.user_id] = ClientState(websocket=OldSocket(), ip="y")   # yeni oturum
+    try:
+        raw = json.dumps({"type": "submit", "id": "1", "payload": {"exam_id": exam_id}})
+        asyncio.run(server._dispatch(old, raw))
+    finally:
+        del server._sessions[student.user_id]
+    assert OldSocket.sent == []

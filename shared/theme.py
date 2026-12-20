@@ -6,7 +6,12 @@ Kullanım: app.setStyleSheet(STYLESHEET)
 
 from pathlib import Path
 
+from PySide6.QtCore import QLibraryInfo, Qt, QTranslator
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+
 # Stil dosyasında kullanılan küçük resimler (spin kutusu okları). Qt yolda "/" bekler.
+# url("...") içindeki tırnak ŞART: yolda Türkçe harf veya boşluk varsa (ör. Masaüstü) tırnaksız yazınca
+# Qt stil dosyasının geri kalanını hiç okumaz; düğmeler, tablolar ve renkler stilsiz kalır.
 ASSETS = (Path(__file__).resolve().parent / "assets").as_posix()
 
 PRIMARY = "#2563eb"
@@ -94,22 +99,37 @@ QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
     background: #e4e9f2;
 }}
 QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
-    image: url({ASSETS}/arrow_up.svg);
+    image: url("{ASSETS}/arrow_up.svg");
     width: 10px;
     height: 7px;
 }}
 QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
-    image: url({ASSETS}/arrow_down.svg);
+    image: url("{ASSETS}/arrow_down.svg");
     width: 10px;
     height: 7px;
 }}
 QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled,
 QSpinBox::up-arrow:off, QDoubleSpinBox::up-arrow:off {{
-    image: url({ASSETS}/arrow_up_disabled.svg);
+    image: url("{ASSETS}/arrow_up_disabled.svg");
 }}
 QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled,
 QSpinBox::down-arrow:off, QDoubleSpinBox::down-arrow:off {{
-    image: url({ASSETS}/arrow_down_disabled.svg);
+    image: url("{ASSETS}/arrow_down_disabled.svg");
+}}
+/* Açılır kutu: ok bölümü de stilli olmalı, yoksa Windows kendi köşeli çerçevesini çizer. */
+QComboBox::drop-down {{
+    subcontrol-origin: border;
+    subcontrol-position: center right;
+    width: 24px;
+    border: none;
+}}
+QComboBox::down-arrow {{
+    image: url("{ASSETS}/arrow_down.svg");
+    width: 10px;
+    height: 7px;
+}}
+QComboBox::down-arrow:disabled {{
+    image: url("{ASSETS}/arrow_down_disabled.svg");
 }}
 QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
 QComboBox:focus, QListWidget:focus {{
@@ -255,3 +275,39 @@ QStatusBar QLabel {{
     padding: 2px 8px;
 }}
 """
+
+
+def apply_light_theme(app: QApplication) -> None:
+    """Windows karanlık moddayken bile açık renk şemasını kullan.
+
+    Stil dosyamız açık renkli; sistem karanlıksa kaydırma alanı köşeleri gibi stil dosyasının
+    kapsamadığı yerler siyah kalıyordu. QApplication oluşturulur oluşturulmaz çağrılır.
+    """
+    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+
+
+def use_turkish_buttons(app: QApplication) -> None:
+    """Qt'nin hazır düğmeleri (Yes, No, Cancel, Show Details…) Türkçe görünsün.
+
+    Çeviri dosyası PySide6 ile birlikte gelir. Bulunamazsa uygulama yine çalışır, düğmeler İngilizce kalır.
+    """
+    translator = QTranslator(app)
+    folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    if translator.load("qtbase_tr", folder):
+        app.installTranslator(translator)
+
+
+def ask_yes_no(parent: QWidget | None, title: str, text: str,
+               yes_text: str = "Evet", no_text: str = "Hayır") -> bool:
+    """Evet/Hayır sorusu sorar; Evet'e basılırsa True döner.
+
+    QMessageBox.question düğmeleri sistem diline göre "Yes/No" yazar. Burada Türkçe yazıyoruz.
+    Varsayılan düğme Hayır (yanlışlıkla Enter'a basınca silme/bitirme olmasın); Esc de Hayır sayılır.
+    """
+    box = QMessageBox(QMessageBox.Icon.Question, title, text, QMessageBox.StandardButton.NoButton, parent)
+    yes_button = box.addButton(yes_text, QMessageBox.ButtonRole.YesRole)
+    no_button = box.addButton(no_text, QMessageBox.ButtonRole.NoRole)
+    box.setDefaultButton(no_button)
+    box.setEscapeButton(no_button)
+    box.exec()
+    return box.clickedButton() is yes_button

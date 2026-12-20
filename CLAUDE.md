@@ -43,7 +43,15 @@ instructor_app/    main.py, ui/ (login, question_bank, exam_builder,
                    live_panel, logs)                                           → B
                    ui/results.py, ui/students.py                               → D
 student_app/       main.py, net/client.py, ui/ (login, waiting, exam_view)     → C
-evaluator/         compiler.py, runner.py, complexity.py  (FİNAL)              → D
+evaluator/         compiler.py, runner.py, sandbox_win.py, generators.py,
+                   complexity.py  (FİNAL)                                      → D
+server/services/   code_eval.py (DB → evaluator köprüsü; run/measure executor'ları) → D
+scripts/           analyze_code.py (komut satırından ölçüm)                    → D
+instructor_app/ui/ code_question_panel.py (soru diyaloğunun kod kısmı)         → B
+                   reference_dialog.py ("Referans çözümle dene" penceresi)      → B, D
+                   code_report.py (tek rapor kartı + Kod Analizi sekmesi)      → D
+student_app/ui/    run_panel.py (Derle ve Test Et paneli)                      → C
+scripts/demo_code/ *.c demo çözümleri                                          → Codex (C1)
 scripts/           seed.py (örnek veri), fake_students.py (yük testi)
 tests/
 data/, logs/       çalışma zamanı dosyaları (gitignore)
@@ -69,6 +77,8 @@ Her mesaj bir JSON zarfıdır:
 | `submit` | `{exam_id}` | Sınavı bitir |
 | `focus_lost` | `{exam_id, at}` | Öğrenci pencereden çıktı (loglanır) |
 | `ping` | `{}` | Bağlantı canlılığı, 10 sn'de bir |
+| `run_code` | `{exam_id, question_id, code}` | FİNAL: derle + tüm testleri çalıştır (karmaşıklık yok). Kodu kaydetmez; kayıt `save_answer` ile. Loglanmaz |
+| `measure_code` | `{exam_id, question_id, code}` | FİNAL: derle + karmaşıklığı ölç (yavaş, test çalıştırmaz). Loglanmaz |
 
 Sunucu → İstemci:
 | type | payload |
@@ -81,10 +91,18 @@ Sunucu → İstemci:
 | `exam_end` | `{exam_id, reason: "time_up" \| "instructor_stopped"}` |
 | `exam_update` | `{exam_id, ends_at, server_now}` — eğitmen süre ekledi; istemci geri sayımı yeni `ends_at`'e göre günceller |
 | `pong` | `{server_now}` |
+| `run_result` | `{question_id, compiled, compile_output, tests: [TestResultForStudent], passed, total}` — gizli testte `input`/`expected_output`/`actual_output`/`time_ms` daima null, `message` duruma göre sabit metin (çıkış kodu yazılmaz) |
+| `measure_result` | `{question_id, compiled, compile_output, time_complexity, space_complexity, expected_time, expected_space, time_fit, space_fit, points: [{n, time_ms, memory_kb, status}], note}` |
+
+Karmaşıklık etiketleri ASCII: `O(1)`, `O(log n)`, `O(n)`, `O(n log n)`, `O(n^2)`, `O(n^3)`, `O(2^n)`
+(arayüzde `config.complexity_display()` ile `O(n²)` gibi gösterilir). `QuestionForStudent.sample_tests`
+sadece gizli olmayan testleri taşır.
 
 `error.code` değerleri: `BAD_REQUEST`, `UNKNOWN_TYPE`, `INVALID_CREDENTIALS`, `NOT_STUDENT`,
 `NOT_AUTHENTICATED`, `TIME_UP`, `ALREADY_SUBMITTED` (sınav zaten gönderilmiş),
-`EXAM_NOT_ACTIVE` (sınav yok / başlamadı / bu öğrenciye ait değil), `INTERNAL`.
+`EXAM_NOT_ACTIVE` (sınav yok / başlamadı / bu öğrenciye ait değil), `INTERNAL`,
+`RUN_BUSY` (önceki `run_code`/`measure_code` bitmedi veya bekleme süresi dolmadı), `COMPILER_MISSING`
+(sunucuda gcc yok), `MEASURE_DISABLED` (öğrenci karmaşıklık ölçümü kapalı).
 `focus_lost` mesajına cevap dönmez (sadece loglanır).
 
 Kritik kurallar:
@@ -117,7 +135,9 @@ submissions(id, exam_id, student_id, status['in_progress'|'submitted'], started_
 answers(id, submission_id, question_id, selected_option_id, text_answer, code,
         updated_at, is_correct, points_awarded, is_manual)  UNIQUE(submission_id, question_id)
 code_results(id, answer_id, compiled, compile_output, passed, total,
-             time_complexity, space_complexity, measurements_json, created_at)      -- FİNAL
+             time_complexity, space_complexity, measurements_json, tests_json,
+             created_at)                                                            -- FİNAL
+             -- cevabın güncel sonucu = en son (created_at) satır; biçimler: docs/PROMPTLAR_FINAL.md K3
 event_logs(id, at, event, username, exam_id, ip, detail)
 ```
 - Tüm zamanlar veri tabanında **UTC ISO 8601**; arayüzde yerel saate çevrilir.
@@ -132,9 +152,20 @@ event_logs(id, at, event, username, exam_id, ip, detail)
 - `mcq`: seçilen şık doğruysa sorunun puanı, değilse 0.
 - `classic`: cevap normalize edilir (baş/son boşluk, büyük-küçük harf, Türkçe İ/ı dahil, çoklu boşluk, sondaki noktalama)
   ve kabul edilen cevaplardan biriyle eşleşirse tam puan. Eğitmen sonuç ekranından elle puan değiştirebilir.
-- `code` (FİNAL): `puan × (weight_tests × geçen/toplam + weight_complexity × uygunluk)`;
-  uygunluk: beklenen veya daha iyi = 1, bir sınıf kötü = 0.5, daha kötü = 0.
-  Karmaşıklık sırası: O(1) < O(log n) < O(n) < O(n log n) < O(n²) < O(n³) < O(2ⁿ).
+- `code` (FİNAL): `p = geçen/toplam`, `u = uygunluk`;
+  **`puan = soru_puanı × (weight_tests × p + weight_complexity × u × p)`** — karmaşıklık puanı doğrulukla
+  orantılıdır (hiç test geçmeyen kod 0 alır; `p = 0` ise karmaşıklık ölçülmez).
+  Uygunluk (zaman ve bellek ayrı): ölçülen ≤ beklenen = 1, bir sınıf kötü = 0.5, daha kötü = 0;
+  `u = (zaman + bellek) / 2` (`config.SPACE_COMPLEXITY_IN_SCORE = False` ise `u = zaman`).
+  Zaman sırası: O(1) < O(log n) < O(n) < O(n log n) < O(n²) < O(n³) < O(2ⁿ).
+  İstisna: O(n) beklenirken O(n log n) ölçülürse uygunluk 1 (süre ölçümü ikisini güvenilir ayıramaz).
+  Bellek sırası: O(1) < O(n) < O(n²).
+  Ölçülemeyen karmaşıklık: sebep `program_error` (program büyük girdide çöktü/çok yavaş) → uygunluk 0;
+  sebep `insufficient` (ölçüm yetersiz) → uygunluk 0.5 ve "elle kontrol edin" işareti.
+  Derlenmeyen, boş veya başlangıç koduyla aynı cevap 0 alır.
+  Aynı kod iki kez ölçülmez: öğrencinin `measure_code` ile gördüğü ölçüm puanlamada, kaydedilmiş ölçüm de
+  yeniden puanlamada kullanılır. Değerlendirilemeyen kod cevabının (ör. gcc yok) puanı boş kalır; sunucu
+  sonraki açılışta tekrar dener.
 
 ## Loglama
 
@@ -149,6 +180,9 @@ event_logs(id, at, event, username, exam_id, ip, detail)
 - Kod tanımlayıcıları (değişken, fonksiyon, sınıf) **İngilizce**; arayüz metinleri ve hata mesajları **Türkçe**; yorumlar Türkçe olabilir.
 - Arayüz ile iş mantığı ayrı: UI dosyaları veri tabanına doğrudan sorgu yazmaz, `server/services/` fonksiyonlarını çağırır.
 - Uzun süren işler (ağ, derleme) UI thread'ini dondurmamalı.
+- Derleme/çalıştırma/ölçüm işleri asyncio.to_thread ile değil, code_eval'deki ayrı executor'larla yapılır
+  (varsayılan havuz veri tabanı işleri içindir). Kâğıtlar ws_server'daki tek "Puanlama" thread'inde sırayla
+  puanlanır; bu thread ağır iş yapmaz, executor'ların sonucunu bekler.
 - Veri tabanına **yazan** kod `server.db.session.write_session()` kullanır (tek yazma kilidi; 40 öğrenci
   aynı anda kaydedince SQLite kilitlenmesin). Sadece okuyan kod `get_session()` kullanabilir.
   Kilidin içinde uzun iş (derleme vb.) yapma.
@@ -160,7 +194,7 @@ event_logs(id, at, event, username, exam_id, ip, detail)
 
 ```
 pip install -r requirements.txt
-python -m scripts.seed                 # örnek eğitmen, sınıf, 30 öğrenci, 20 soru
+python -m scripts.seed                 # örnek eğitmen, sınıf, 30 öğrenci, 23 soru (3'ü kod)
 python -m scripts.seed --students 80   # 80 öğrenci (40 A + 40 B), yük testi için
 python -m instructor_app.main          # eğitmen uygulaması (sunucuyu da başlatır)
 python -m student_app.main             # öğrenci uygulaması

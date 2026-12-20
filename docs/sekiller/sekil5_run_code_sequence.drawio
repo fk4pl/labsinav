@@ -1,0 +1,155 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mxfile host="app.diagrams.net" type="device">
+  <diagram id="sekil5_run_code_sequence" name="Şekil 5 - Kod test ve ölçüm mesajlaşması">
+    <mxGraphModel dx="1020" dy="730" grid="1" gridSize="5" guides="1" tooltips="1" connect="1" arrows="1" page="1" pageScale="1" pageWidth="1020" pageHeight="730" background="#FFFFFF" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="life0" value="Öğrenci&lt;br&gt;uygulaması" style="whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=12;shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="12" width="130" height="702" as="geometry" />
+        </mxCell>
+        <mxCell id="life1" value="ws_server" style="whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=12;shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="190" y="12" width="130" height="702" as="geometry" />
+        </mxCell>
+        <mxCell id="life2" value="exam_session" style="whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=12;shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="360" y="12" width="130" height="702" as="geometry" />
+        </mxCell>
+        <mxCell id="life3" value="Executor&lt;br&gt;kuyruğu" style="whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=12;shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="530" y="12" width="130" height="702" as="geometry" />
+        </mxCell>
+        <mxCell id="life4" value="code_eval" style="whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=12;shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="700" y="12" width="130" height="702" as="geometry" />
+        </mxCell>
+        <mxCell id="life5" value="evaluator" style="whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=12;shape=umlLifeline;perimeter=lifelinePerimeter;size=40;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="870" y="12" width="130" height="702" as="geometry" />
+        </mxCell>
+        <mxCell id="section1" value="run_code — Derle ve Test Et" style="whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=12;text;strokeColor=none;fillColor=none;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="15" y="65" width="260" height="22" as="geometry" />
+        </mxCell>
+        <mxCell id="section2" value="measure_code — Karmaşıklığı Ölç" style="whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=12;text;strokeColor=none;fillColor=none;fontSize=12;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="15" y="362" width="290" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" value="run_code" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="85" y="106" as="sourcePoint" />
+            <mxPoint x="255" y="106" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e2" value="check_can_run_code" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="255" y="134" as="sourcePoint" />
+            <mxPoint x="425" y="134" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e3" value="uygun / hata" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="425" y="162" as="sourcePoint" />
+            <mxPoint x="255" y="162" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e4" value="run_executor'a ver" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="255" y="190" as="sourcePoint" />
+            <mxPoint x="595" y="190" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e5" value="run_for_student" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="595" y="218" as="sourcePoint" />
+            <mxPoint x="765" y="218" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e6" value="compile_c; run_tests" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="765" y="246" as="sourcePoint" />
+            <mxPoint x="935" y="246" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e7" value="test sonuçları" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="935" y="274" as="sourcePoint" />
+            <mxPoint x="765" y="274" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e8" value="RunResult (gizli alanlar null)" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="765" y="302" as="sourcePoint" />
+            <mxPoint x="255" y="302" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e9" value="run_result" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="255" y="330" as="sourcePoint" />
+            <mxPoint x="85" y="330" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e10" value="measure_code" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="85" y="404" as="sourcePoint" />
+            <mxPoint x="255" y="404" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e11" value="check_can_run_code" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="255" y="432" as="sourcePoint" />
+            <mxPoint x="425" y="432" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e12" value="uygun / hata" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="425" y="460" as="sourcePoint" />
+            <mxPoint x="255" y="460" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e13" value="measure_executor (tek worker)" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="255" y="488" as="sourcePoint" />
+            <mxPoint x="595" y="488" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e14" value="sıra geldi: tekrar kontrol" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="595" y="516" as="sourcePoint" />
+            <mxPoint x="425" y="516" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e15" value="uygun / hata" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="425" y="544" as="sourcePoint" />
+            <mxPoint x="595" y="544" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e16" value="measure_for_student" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="595" y="572" as="sourcePoint" />
+            <mxPoint x="765" y="572" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e17" value="compile_c; analyze" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="765" y="600" as="sourcePoint" />
+            <mxPoint x="935" y="600" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e18" value="ölçüm + sınıflar" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="935" y="628" as="sourcePoint" />
+            <mxPoint x="765" y="628" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e19" value="MeasureResult" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="765" y="656" as="sourcePoint" />
+            <mxPoint x="255" y="656" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e20" value="measure_result" style="html=1;strokeColor=#000000;fontFamily=Arial;fontColor=#000000;fontSize=11;endArrow=block;endFill=1;endSize=6;rounded=0;labelBackgroundColor=#FFFFFF;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="255" y="684" as="sourcePoint" />
+            <mxPoint x="85" y="684" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

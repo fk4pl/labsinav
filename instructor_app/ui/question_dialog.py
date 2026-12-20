@@ -27,8 +27,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from instructor_app.ui.code_question_panel import CodeQuestionPanel
 from instructor_app.ui.question_preview import looks_like_code
-from instructor_app.ui.widgets import make_error_box, set_monospace, show_errors
+from instructor_app.ui.widgets import fit_to_screen, make_error_box, make_scrollable, set_monospace, show_errors
 from server.services import question_bank
 from server.services.question_bank import (
     MAX_OPTIONS,
@@ -232,22 +233,21 @@ class QuestionDialog(QDialog):
         self.saved_id: int | None = None
         self.wants_duplicate = False
         self.setWindowTitle("Yeni soru" if detail is None else f"Soru düzenle (No {detail.id})")
-        self.resize(720, 680)
+        fit_to_screen(self, 780, 860)
 
         self.form_area = QWidget()
         form_layout = QVBoxLayout(self.form_area)
-        form_layout.setContentsMargins(0, 0, 0, 0)
+        form_layout.setContentsMargins(0, 0, 8, 0)
         form_layout.addLayout(self._build_fields(categories))
         form_layout.addWidget(self._build_text_area(), stretch=2)
 
         self.mcq_editor = McqEditor()
         self.classic_editor = ClassicEditor()
-        self.code_placeholder = QLabel("Kod soruları Final'de eklenecek.")
-        self.code_placeholder.setObjectName("placeholder")
+        self.code_panel = CodeQuestionPanel()
         self.stack = QStackedWidget()
         self.stack.addWidget(self.mcq_editor)
         self.stack.addWidget(self.classic_editor)
-        self.stack.addWidget(self.code_placeholder)
+        self.stack.addWidget(self.code_panel)
         form_layout.addWidget(self.stack, stretch=3)
 
         self.error_box = make_error_box()
@@ -263,7 +263,7 @@ class QuestionDialog(QDialog):
         self.warning_label.setWordWrap(True)
         self.warning_label.hide()
         layout.addWidget(self.warning_label)
-        layout.addWidget(self.form_area, stretch=1)
+        layout.addWidget(make_scrollable(self.form_area), stretch=1)
         layout.addWidget(self.error_box)
         layout.addLayout(self._build_buttons())
 
@@ -277,9 +277,6 @@ class QuestionDialog(QDialog):
         self.type_combo.addItem("Test (çoktan seçmeli)", "mcq")
         self.type_combo.addItem("Klasik (kısa cevap)", "classic")
         self.type_combo.addItem("Kod (C programlama)", "code")
-        code_item = self.type_combo.model().item(2)
-        code_item.setEnabled(False)  # Final'de açılacak
-        code_item.setToolTip("Final'de eklenecek")
 
         self.category_combo = QComboBox()
         self.category_combo.addItem("(Kategorisiz)", None)
@@ -349,6 +346,7 @@ class QuestionDialog(QDialog):
         self.mono_check.setChecked(looks_like_code(draft.text))
         self.mcq_editor.set_options(draft.options or [OptionDraft("") for _ in range(DEFAULT_OPTION_COUNT)])
         self.classic_editor.set_answers(draft.accepted_answers)
+        self.code_panel.set_draft(draft.code)
         self._on_type_changed()
         self.text_input.setFocus()
 
@@ -381,6 +379,7 @@ class QuestionDialog(QDialog):
             default_points=self.points_spin.value(),
             options=self.mcq_editor.options() if question_type == "mcq" else [],
             accepted_answers=self.classic_editor.answers() if question_type == "classic" else [],
+            code=self.code_panel.draft() if question_type == "code" else None,
         )
 
     def _save(self) -> None:

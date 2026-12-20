@@ -19,8 +19,10 @@ sunucu exam_start'ı kayıtlı cevaplarla tekrar yollar.
 
 import argparse
 import logging
+import uuid
 import sys
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
@@ -41,12 +43,12 @@ from shared.protocol import (
     UserInfo,
 )
 from shared.python_check import warn_if_unsupported_python
-from shared.theme import ASSETS
+from shared.theme import ASSETS, apply_light_theme, ask_yes_no, use_turkish_buttons
 from student_app.demo import DemoBackend, load_demo_exam
 from student_app.last_server import default_path as default_last_server_path
 from student_app.last_server import is_reachable, load_last_server, save_last_server
 from student_app.local_backup import default_backup_dir
-from student_app.net.client import ServerClient
+from student_app.net.client import ConnectionState, ServerClient
 from student_app.net.server_clock import ServerClock
 from student_app.ui.exam_view import ExamView
 from student_app.ui.finished import FinishedPage
@@ -59,7 +61,7 @@ from student_app.ui.zoom import FontZoom
 EXAM_OVER_ERRORS = {
     ErrorCode.TIME_UP: "Süre doldu. Kaydedilmiş cevapların otomatik olarak gönderildi.",
     ErrorCode.ALREADY_SUBMITTED: "Bu sınavı zaten göndermiştin.",
-    ErrorCode.EXAM_NOT_ACTIVE: "Sınav sona erdi. Kaydedilmiş cevapların gönderildi.",
+    ErrorCode.EXAM_NOT_ACTIVE: "Sınav artık erişilebilir değil. Teslim durumunu eğitmenle kontrol et.",
 }
 
 # Sunucu bulunamazsa bu aralıkla kendiliğinden tekrar aranır (eğitmen henüz giriş yapmamış olabilir).
@@ -122,6 +124,7 @@ class StudentWindow(QMainWindow):
             self.login_page.set_address_hint(*last)
         self.waiting_page = WaitingPage()
         self.exam_view = ExamView(backend.clock, backup_dir)
+        self.exam_view._allow_expiry_fallback = isinstance(backend, ServerClient)
         self.finished_page = FinishedPage()
 
         self.pages = QStackedWidget()
@@ -144,7 +147,7 @@ class StudentWindow(QMainWindow):
         b.connection_error.connect(self._on_login_failed)
         b.connection_lost.connect(self._back_to_login)
         b.session_replaced.connect(self._on_session_replaced)
-        b.connection_changed.connect(self.exam_view.set_connection_state)
+        b.connection_changed.connect(self._on_connection_changed)
         b.connection_changed.connect(self.waiting_page.set_connection_state)
         b.exam_started.connect(self._on_exam_started)
         b.exam_updated.connect(self._on_exam_updated)
@@ -152,19 +155,32 @@ class StudentWindow(QMainWindow):
         b.save_confirmed.connect(self.exam_view.on_save_ok)
         b.submit_confirmed.connect(self._on_submit_confirmed)
         b.error_received.connect(self._on_error)
+        b.run_result_received.connect(self.exam_view.on_run_result)
+        b.measure_result_received.connect(self.exam_view.on_measure_result)
+        b.code_error_received.connect(self._on_code_error)
+        b.run_timed_out.connect(partial(self.exam_view.on_code_timeout, MsgType.RUN_CODE))
+        b.measure_timed_out.connect(partial(self.exam_view.on_code_timeout, MsgType.MEASURE_CODE))
 
     def _connect_exam_view(self) -> None:
         self.exam_view.save_requested.connect(self._on_save_requested)
         self.exam_view.submit_requested.connect(self._on_submit_requested)
+        self.exam_view.run_requested.connect(self.backend.run_code)
+        self.exam_view.measure_requested.connect(self.backend.measure_code)
         self.exam_view.focus_lost.connect(self.backend.send_focus_lost)
         self.exam_view.focus_lost.connect(self._on_focus_lost)
         self.exam_view.expired_offline.connect(self._on_expired_offline)
+
+    def _on_connection_changed(self, state: str) -> None:
+        if isinstance(self.backend, ServerClient) and state != ConnectionState.CONNECTED:
+            self.exam_view._awaiting_start = True
+        self.exam_view.set_connection_state(state)
 
     def _on_session_replaced(self) -> None:
         self._back_to_login("Bu hesapla başka bir bilgisayardan giriş yapıldı.")
 
     def _on_submit_requested(self, exam_id: int) -> None:
-        self.backend.request(MsgType.SUBMIT, SubmitRequest(exam_id=exam_id))
+        if self.backend.request(MsgType.SUBMIT, SubmitRequest(exam_id=exam_id)) is None:
+            self.exam_view.on_request_failed(MsgType.SUBMIT, "Sunucu bağlantısı yok.")
 
     def _create_zoom_shortcuts(self) -> None:
         if self.zoom is None:
@@ -221,6 +237,8 @@ class StudentWindow(QMainWindow):
 
     def _on_login_requested(self, host: str, port: int, username: str, password: str) -> None:
         self.login_page.set_busy(True)
+        if self._login_server is not None and self._login_server != (host, port):
+            self.exam_view.reset()
         self._login_server = (host, port)
         self.backend.login(host, port, username, password)
 
@@ -230,7 +248,7 @@ class StudentWindow(QMainWindow):
         self.login_page.show_error(message)
 
     def _on_logged_in(self, user: UserInfo) -> None:
-        if self._user is not None and self._user.username != user.username:
+        if self._user is not None and (self._user.id != user.id or self._user.username != user.username):
             self.exam_view.reset()  # başka öğrenci: öncekinin cevapları taşınmasın
         self._user = user
         if self._last_server_path is not None and self._login_server is not None:
@@ -259,7 +277,9 @@ class StudentWindow(QMainWindow):
 
     def _on_exam_started(self, start: ExamStart) -> None:
         # Aynı exam_start iki kez gelebilir (yeniden bağlanma): ExamView bunu kendisi ayırt eder.
-        self.exam_view.load_exam(start, self._user)
+        identity = ("demo" if isinstance(self.backend, DemoBackend) else
+                    self.backend.exam_identity or "unknown:" + uuid.uuid4().hex)
+        self.exam_view.load_exam(start, self._user, identity)
         self.pages.setCurrentWidget(self.exam_view)
         if self.kiosk:
             self._enter_kiosk()
@@ -277,30 +297,51 @@ class StudentWindow(QMainWindow):
         self._show_finished(reply.submitted_at, "Cevapların kaydedildi. Pencereyi kapatabilirsin.")
 
     def _on_save_requested(self, request: SaveAnswerRequest) -> None:
-        self.backend.request(MsgType.SAVE_ANSWER, request)
+        if self.backend.request(MsgType.SAVE_ANSWER, request) is None:
+            self.exam_view.on_request_failed(MsgType.SAVE_ANSWER, "Sunucu bağlantısı yok.")
 
     def _on_error(self, code: str, message: str, request_type: str) -> None:
         if code in EXAM_OVER_ERRORS and request_type in (MsgType.SAVE_ANSWER, MsgType.SUBMIT):
-            self._show_finished(datetime.now(timezone.utc), EXAM_OVER_ERRORS[code])
+            self._show_finished(datetime.now(timezone.utc), EXAM_OVER_ERRORS[code],
+                                confirmed=code != ErrorCode.EXAM_NOT_ACTIVE)
         elif request_type in (MsgType.SAVE_ANSWER, MsgType.SUBMIT):
             self.exam_view.on_request_failed(request_type, message)
         else:
             logging.info("Sunucu hatası (%s): %s", code, message)
 
-    def _show_finished(self, at: datetime, detail: str) -> None:
+    def _on_code_error(self, request_type: str, question_id: int, code: str, message: str) -> None:
+        """Derle ve Test Et / Karmaşıklığı Ölç hatası: ilgili sorunun panelinde gösterilir."""
+        if code in EXAM_OVER_ERRORS:
+            self._show_finished(datetime.now(timezone.utc), EXAM_OVER_ERRORS[code],
+                                confirmed=code != ErrorCode.EXAM_NOT_ACTIVE)
+        else:
+            self.exam_view.on_code_error(request_type, question_id, code, message)
+
+    def _show_finished(self, at: datetime, detail: str, confirmed: bool = True) -> None:
+        self.backend.cancel_code_requests()
         if self.pages.currentWidget() is self.finished_page:
             return  # zaten gösteriliyor (ör. exam_end'den sonra TIME_UP da geldi)
-        self.exam_view.finish()  # sınav sunucuda gönderildi: yerel yedek silinir
-        self.finished_page.show_result(at, detail)
+        self.exam_view.finish(confirmed=confirmed)
+        if self.exam_view.state.dirty or not confirmed:
+            detail += "\n\nBazı cevaplar sunucu tarafından onaylanmadı. Eğitmenine haber ver."
+            detail += "\n" + self.exam_view.backup_message()
+            self.finished_page.show_warning("Teslimi kontrol et", detail)
+        else:
+            self.finished_page.show_result(at, detail)
         self.pages.setCurrentWidget(self.finished_page)
         self._leave_kiosk()
 
     def _on_expired_offline(self) -> None:
         """Süre doldu ama sunucu yok: kilidi kaldır, yedeğin yerini göster (yedek silinmez)."""
-        detail = OFFLINE_EXPIRED_TEXT
-        if self.exam_view.backup_path is not None:
-            detail += f"\n\nYedek dosyası: {self.exam_view.backup_path}"
-        self.finished_page.show_warning("Sunucuya ulaşılamadı", detail)
+        if self.exam_view._online:
+            detail = "Sınav süresi doldu ancak teslim durumu doğrulanamadı. Eğitmenine haber ver."
+        elif self.exam_view._backup_current:
+            detail = OFFLINE_EXPIRED_TEXT
+        else:
+            detail = "Sınav süresi doldu, sunucuya ulaşılamadı. Eğitmenine haber ver."
+        detail += "\n\n" + self.exam_view.backup_message()
+        title = "Teslim doğrulanamadı" if self.exam_view._online else "Sunucuya ulaşılamadı"
+        self.finished_page.show_warning(title, detail)
         self.pages.setCurrentWidget(self.finished_page)
         self._leave_kiosk()
 
@@ -345,12 +386,12 @@ class StudentWindow(QMainWindow):
             self.exam_view.show_banner("Sınav bitene kadar uygulama kapatılamaz.", "warning")
             return
         if self.pages.currentWidget() is self.exam_view and self.exam_view.is_active:
-            answer = QMessageBox.question(
+            confirmed = ask_yes_no(
                 self, "Sınav devam ediyor",
                 "Sınav henüz bitmedi. Uygulamayı kapatmak istiyor musun?\n"
                 "Kaydedilmiş cevapların kaybolmaz; tekrar giriş yaparak devam edebilirsin.",
             )
-            if answer != QMessageBox.StandardButton.Yes:
+            if not confirmed:
                 event.ignore()
                 return
             self.exam_view.flush_saves()
@@ -392,6 +433,8 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging("student")
     args = parse_args(sys.argv[1:] if argv is None else argv)
     app = QApplication.instance() or QApplication(sys.argv)
+    apply_light_theme(app)
+    use_turkish_buttons(app)
     app.setApplicationName("LabSınav Öğrenci")
     if args.smoke_test:
         return smoke_test()

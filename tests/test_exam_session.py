@@ -353,3 +353,13 @@ def test_cannot_extend_finished_exam(running_exam: int) -> None:
     exam_session.finish_expired_exams(T0 + DURATION)
     with pytest.raises(ExamSessionError):
         exam_session.extend_exam(running_exam, 5, T0 + DURATION)
+
+
+def test_stopped_exam_gets_no_new_submission(running_exam: int) -> None:
+    """Sınav dağıtılırken durdurulursa, sırası geç gelen öğrenciye bitmiş sınavda kâğıt açılmaz."""
+    stop_at = T0 + timedelta(minutes=1)
+    exam_session.stop_exam(running_exam, stop_at)
+    with pytest.raises(ExamSessionError) as info:
+        exam_session.join_exam(running_exam, user_id(STUDENT_A), IP, stop_at)
+    assert info.value.code == ErrorCode.EXAM_NOT_ACTIVE
+    assert get_submission(running_exam, STUDENT_A) is None

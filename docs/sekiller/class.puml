@@ -1,18 +1,19 @@
 @startuml class
+!pragma layout smetana
 hide circle
 hide methods
 skinparam classAttributeIconSize 0
 skinparam linetype polyline
-skinparam dpi 200
-skinparam defaultFontSize 13
-skinparam nodesep 70
-skinparam ranksep 110
+skinparam dpi 150
+skinparam defaultFontSize 12
+skinparam nodesep 28
+skinparam ranksep 40
 skinparam class {
   BackgroundColor #FFFFFF
   BorderColor #34495E
   ArrowColor #34495E
 }
-left to right direction
+top to bottom direction
 class User {
   id : int
   class_id : int | None
@@ -101,6 +102,145 @@ class EventLog {
   ip : str | None
   username : str | None
 }
+class CodeQuestion {
+  question_id : int
+  starter_code : str | None
+  expected_time_complexity : str | None
+  expected_space_complexity : str | None
+  input_generator : str | None
+  sizes_json : str | None
+  time_limit_ms : int
+  memory_limit_mb : int
+}
+class TestCase {
+  id : int
+  question_id : int
+  input : str
+  expected_output : str
+  is_hidden : bool
+  order_index : int
+}
+class CodeResult {
+  id : int
+  answer_id : int
+  compiled : bool
+  compile_output : str | None
+  passed : int
+  total : int
+  time_complexity : str | None
+  space_complexity : str | None
+  measurements_json : str | None
+  tests_json : str | None
+  created_at : datetime
+}
+package "evaluator" {
+  package "compiler.py" {
+    class CompileResult {
+      ok : bool
+      exe_path : Path | None
+      output : str
+      work_dir : Path | None
+    }
+    class CompilerMissingError <<exception>>
+  }
+  package "runner.py" {
+    class RunLimits {
+      time_limit_ms : int
+      memory_limit_mb : int
+      max_output_bytes : int
+    }
+    class RunOutcome {
+      status : RunStatus
+      exit_code : int | None
+      stdout : str
+      cpu_ms : float
+      wall_ms : float
+      peak_memory_kb : int
+      message : str | None
+    }
+    class TestCaseSpec {
+      input : str
+      expected_output : str
+      hidden : bool
+    }
+    class TestOutcome {
+      order : int
+      hidden : bool
+      status : TestStatus
+      time_ms : float
+      memory_kb : int
+      message : str | None
+      actual_output : str
+    }
+    class _RawRun {
+      exit_code : int | None
+      stdout : bytes
+      stopped_by : str | None
+      output_exceeded : bool
+      cpu_ms : float
+      wall_ms : float
+      peak_memory_kb : int
+      memory_limit_hit : bool
+    }
+    class _OutputReader <<Thread>>
+    class EvaluationCancelled <<exception>>
+    class PlatformNotSupportedError <<exception>>
+  }
+  package "sandbox_win.py" {
+    class Job {
+      handle : int
+      port : int
+    }
+    class _IoCounters <<ctypes.Structure>>
+    class _BasicLimitInformation <<ctypes.Structure>>
+    class _ExtendedLimitInformation <<ctypes.Structure>>
+    class _AssociateCompletionPort <<ctypes.Structure>>
+    class SandboxError <<exception>>
+  }
+  package "generators.py" {
+    note "Fonksiyonlar\ngenerate(name, n)\ncheck_size(name, n)\nmax_size(name)" as Generators
+  }
+  package "complexity.py" {
+    class Classification {
+      label : str | None
+      slope : float | None
+      valid_points : int
+      note : str | None
+    }
+    class Baseline {
+      time_ms : float
+      memory_kb : int
+    }
+    class Measurements {
+      baseline : Baseline
+      points : list[dict]
+      complete : bool
+    }
+  }
+}
+package "server/services/code_eval.py" {
+  class CodeSpec {
+    question_id : int
+    starter_code : str
+    tests : list[TestCaseSpec]
+    limits : RunLimits
+    generator : str
+    sizes : list[int]
+    expected_time : str
+    expected_space : str
+  }
+  class CodeEvaluation {
+    compiled : bool
+    compile_output : str | None
+    passed : int
+    total : int
+    tests : list[dict]
+    measurements : dict
+    points : float
+    is_correct : bool
+  }
+  class CodeEvalError <<exception>>
+}
 User "0..*" -- "0..1" SchoolClass : school_class / students
 Question "0..*" --> "0..1" Category : category
 Question "1" *-- "0..*" QuestionOption : options
@@ -114,5 +254,26 @@ Submission "0..*" --> "1" User : student
 Submission "1" *-- "0..*" Answer : answers
 Answer "0..*" --> "1" Question : question
 Answer "0..*" ..> "0..1" QuestionOption : selected_option_id
+Question "1" *-- "0..1" CodeQuestion : code_question
+Question "1" *-- "0..*" TestCase : test_cases
+Answer "1" *-- "0..*" CodeResult : code_results
+CodeSpec ..> CodeQuestion : load_spec
+CodeSpec ..> TestCase : load_spec
+CodeSpec "1" *-- "1" RunLimits
+CodeSpec "1" *-- "1..*" TestCaseSpec
+CodeEvaluation ..> CodeResult : grading
+CodeEvaluation ..> TestOutcome : test raporu
+CodeEvaluation ..> Measurements : analiz sonucu
+CodeSpec ..> CompileResult : değerlendirme
+CompileResult ..> RunOutcome : exe_path
+RunOutcome ..> _RawRun : dönüşüm
+TestOutcome ..> RunOutcome : run_test
+_RawRun ..> Job : Windows
+_ExtendedLimitInformation *-- _IoCounters
+_ExtendedLimitInformation *-- _BasicLimitInformation
+Measurements "1" *-- "1" Baseline
+Measurements ..> Classification : analiz
+Measurements ..> Generators : girdi
+Measurements ..> RunOutcome : ölçüm
 note bottom of EventLog : Yabancı anahtar yok;\nusername ve exam_id metin/sayı olarak tutulur.
 @enduml

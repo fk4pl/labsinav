@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
 class MsgType:
@@ -30,7 +30,11 @@ class MsgType:
     SUBMIT = "submit"
     FOCUS_LOST = "focus_lost"
     PING = "ping"
+    RUN_CODE = "run_code"          # derle + testleri çalıştır (karmaşıklık yok)
+    MEASURE_CODE = "measure_code"  # derle + karmaşıklığı ölç (yavaş)
     # Sunucu -> İstemci
+    RUN_RESULT = "run_result"
+    MEASURE_RESULT = "measure_result"
     LOGIN_OK = "login_ok"
     ERROR = "error"
     EXAM_START = "exam_start"
@@ -53,6 +57,9 @@ class ErrorCode:
     ALREADY_SUBMITTED = "ALREADY_SUBMITTED"  # sınav zaten gönderilmiş
     EXAM_NOT_ACTIVE = "EXAM_NOT_ACTIVE"      # sınav yok / başlamadı / bitti / bu öğrenciye ait değil
     INTERNAL = "INTERNAL"                    # beklenmeyen sunucu hatası
+    RUN_BUSY = "RUN_BUSY"                    # önceki işlem sürüyor veya bekleme süresi dolmadı
+    COMPILER_MISSING = "COMPILER_MISSING"    # sunucuda gcc bulunamadı
+    MEASURE_DISABLED = "MEASURE_DISABLED"    # öğrenci karmaşıklık ölçümü kapalı
 
 
 class ProtocolError(Exception):
@@ -105,6 +112,18 @@ class PingRequest(_Model):
     pass
 
 
+class RunCodeRequest(_Model):
+    exam_id: int
+    question_id: int
+    code: str = Field(max_length=100_000)
+
+
+class MeasureCodeRequest(_Model):
+    exam_id: int
+    question_id: int
+    code: str = Field(max_length=100_000)
+
+
 # ---------------------------------------------------------------------------
 # Sunucu -> İstemci payload'ları
 # ---------------------------------------------------------------------------
@@ -133,6 +152,13 @@ class OptionForStudent(_Model):
     order_index: int
 
 
+class SampleTest(_Model):
+    """Öğrenciye gösterilen örnek test (sadece gizli OLMAYAN testler)."""
+
+    input: str
+    expected_output: str
+
+
 class QuestionForStudent(_Model):
     """Öğrenciye gösterilen soru — cevap anahtarı YOK."""
 
@@ -143,6 +169,7 @@ class QuestionForStudent(_Model):
     order_index: int
     options: list[OptionForStudent] = Field(default_factory=list)  # sadece mcq
     starter_code: str | None = None                                # sadece code
+    sample_tests: list[SampleTest] = Field(default_factory=list)   # sadece code, gizli olmayanlar
 
 
 class ExamForStudent(_Model):
@@ -193,6 +220,76 @@ class Pong(_Model):
     server_now: datetime
 
 
+# --- Kod değerlendirme (FİNAL) ---
+
+# config.COMPLEXITY_CLASSES ile aynı olmalı (testle denetlenir).
+ComplexityLabel = Literal["O(1)", "O(log n)", "O(n)", "O(n log n)", "O(n^2)", "O(n^3)", "O(2^n)"]
+TestStatus = Literal["passed", "wrong_answer", "time_limit", "memory_limit", "runtime_error"]
+PointStatus = Literal["ok", "time_limit", "runtime_error", "memory_limit"]
+MAX_VISIBLE_OUTPUT_CHARS = 2000  # görünür testte actual_output üst sınırı
+
+
+class TestResultForStudent(_Model):
+    """Tek testin öğrenciye giden sonucu.
+
+    hidden=True ise input / expected_output / actual_output DAİMA None olmalı
+    (öğrenci gizli girdiyi çıktıya yazdırıp öğrenemesin). Yanlışlıkla sızmasın diye
+    doğrulayıcı bunu zorlar.
+    """
+
+    __test__ = False  # pytest bu sınıfı test sınıfı sanmasın
+
+    order: int
+    hidden: bool
+    status: TestStatus
+    time_ms: float | None = None
+    message: str | None = None
+    input: str | None = None
+    expected_output: str | None = None
+    actual_output: str | None = Field(default=None, max_length=MAX_VISIBLE_OUTPUT_CHARS)
+
+    @model_validator(mode="after")
+    def _hidden_has_no_data(self) -> "TestResultForStudent":
+        if self.hidden and (
+            self.input is not None or self.expected_output is not None
+            or self.actual_output is not None
+        ):
+            raise ValueError("Gizli testin girdi/çıktısı istemciye gönderilemez.")
+        return self
+
+
+class RunResult(_Model):
+    question_id: int
+    compiled: bool
+    compile_output: str | None = None
+    tests: list[TestResultForStudent] = Field(default_factory=list)
+    passed: int = 0
+    total: int = 0
+
+
+class MeasurePoint(_Model):
+    """Öğrencinin KENDİ programının bir girdi boyutundaki süre/bellek değeri."""
+
+    n: int
+    time_ms: float | None = None
+    memory_kb: int | None = None
+    status: PointStatus
+
+
+class MeasureResult(_Model):
+    question_id: int
+    compiled: bool
+    compile_output: str | None = None
+    time_complexity: ComplexityLabel | None = None    # None = belirlenemedi
+    space_complexity: ComplexityLabel | None = None
+    expected_time: ComplexityLabel | None = None
+    expected_space: ComplexityLabel | None = None
+    time_fit: Literal[0, 0.5, 1] | None = None
+    space_fit: Literal[0, 0.5, 1] | None = None
+    points: list[MeasurePoint] = Field(default_factory=list)
+    note: str | None = None
+
+
 # Mesaj tipi -> payload modeli
 PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     MsgType.LOGIN: LoginRequest,
@@ -200,6 +297,10 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     MsgType.SUBMIT: SubmitRequest,
     MsgType.FOCUS_LOST: FocusLostRequest,
     MsgType.PING: PingRequest,
+    MsgType.RUN_CODE: RunCodeRequest,
+    MsgType.MEASURE_CODE: MeasureCodeRequest,
+    MsgType.RUN_RESULT: RunResult,
+    MsgType.MEASURE_RESULT: MeasureResult,
     MsgType.LOGIN_OK: LoginOk,
     MsgType.ERROR: ErrorPayload,
     MsgType.EXAM_START: ExamStart,

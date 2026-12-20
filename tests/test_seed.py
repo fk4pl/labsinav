@@ -1,6 +1,6 @@
 from sqlalchemy import func, select
 
-from scripts.seed import seed, summary
+from scripts.seed import CODE_EXAM_TITLE, DRAFT_EXAM_TITLE, seed, summary
 from server.db.models import Exam, Question, SchoolClass, User
 from server.db.session import get_session, reset_db
 
@@ -8,7 +8,7 @@ from server.db.session import get_session, reset_db
 def test_seed_counts(seeded_db) -> None:
     with get_session() as session:
         assert summary(session) == {
-            "kullanıcı": 31, "sınıf": 2, "kategori": 3, "soru": 20, "sınav": 1,
+            "kullanıcı": 31, "sınıf": 2, "kategori": 4, "soru": 23, "sınav": 2,
         }
 
 
@@ -41,7 +41,7 @@ def test_question_types_and_answers(seeded_db) -> None:
 
 def test_draft_exam(seeded_db) -> None:
     with get_session() as session:
-        exam = session.scalars(select(Exam)).one()
+        exam = session.scalars(select(Exam).where(Exam.title == DRAFT_EXAM_TITLE)).one()
         assert exam.status == "draft"
         assert exam.duration_minutes == 20
         assert len(exam.exam_questions) == 10
@@ -89,6 +89,48 @@ def test_load_demo_data_resets_and_seeds(seeded_db) -> None:
     with get_session() as session:  # sonradan eklenen veri silinmeli
         session.add(SchoolClass(name="Fazla sınıf"))
     counts = load_demo_data(student_count=4)
-    assert counts == {"kullanıcı": 5, "sınıf": 2, "kategori": 3, "soru": 20, "sınav": 1}
+    assert counts == {"kullanıcı": 5, "sınıf": 2, "kategori": 4, "soru": 23, "sınav": 2}
     assert authenticate("egitmen", "egitmen123") is not None
     assert authenticate("260101001", "260101001") is not None
+
+
+def test_code_questions_are_seeded(seeded_db) -> None:
+    from server.db.models import Category
+    from server.services import question_bank
+
+    with get_session() as session:
+        category = session.scalars(select(Category).where(Category.name == "Kod")).one()
+        questions = session.scalars(
+            select(Question).where(Question.type == "code").order_by(Question.id)
+        ).all()
+        assert len(questions) == 3 and all(q.category_id == category.id for q in questions)
+        for question in questions:
+            visible = [t for t in question.test_cases if not t.is_hidden]
+            hidden = [t for t in question.test_cases if t.is_hidden]
+            assert (len(visible), len(hidden)) == (2, 3)
+            assert question.default_points == 20
+            ids = question.id
+            # Seed'deki her soru, eğitmenin kaydedebileceği geçerli bir soru olmalı
+            assert question_bank.validate_draft(question_bank.get_question(ids).draft) == []
+        s1, s2, s3 = questions
+        assert [(c.expected_time_complexity, c.expected_space_complexity)
+                for c in (q.code_question for q in questions)] == [("O(1)", "O(1)"), ("O(n)", "O(1)"), ("O(n)", "O(1)")]
+        assert [c.input_generator for c in (q.code_question for q in questions)] == ["int_n", "array_n", "int_n"]
+        # S3: n = 0 ve n = 1 var, gizli testlerden biri n = 10^8
+        assert {t.input for t in s3.test_cases} >= {"0\n", "1\n", "100000000\n"}
+        assert any(t.is_hidden and t.input == "100000000\n" for t in s3.test_cases)
+        assert any(t.is_hidden and t.input == "300000000\n" for t in s1.test_cases)
+        # S2 testleri küçük kalır (n <= 1000)
+        assert all(int(t.input.split()[0]) <= 1000 for t in s2.test_cases)
+
+
+def test_code_demo_exam(seeded_db) -> None:
+    with get_session() as session:
+        exam = session.scalars(select(Exam).where(Exam.title == CODE_EXAM_TITLE)).one()
+        assert exam.status == "draft" and exam.duration_minutes == 30
+        assert exam.school_class.name == "1. Öğretim A"
+        assert (exam.weight_tests, exam.weight_complexity) == (0.7, 0.3)
+        by_type = {}
+        for eq in exam.exam_questions:
+            by_type.setdefault(eq.question.type, []).append(eq.points)
+        assert by_type == {"code": [20, 20, 20], "mcq": [10, 10, 10, 10]}

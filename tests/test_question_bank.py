@@ -6,7 +6,13 @@ from sqlalchemy import select
 from server.db.models import Exam, ExamQuestion, Question, QuestionOption
 from server.db.session import get_session, write_session
 from server.services import question_bank as qb
-from server.services.question_bank import OptionDraft, QuestionBankError, QuestionDraft
+from server.services.question_bank import (
+    CodeDraft,
+    OptionDraft,
+    QuestionBankError,
+    QuestionDraft,
+    TestCaseDraft,
+)
 
 
 def mcq_draft(**changes) -> QuestionDraft:
@@ -62,7 +68,6 @@ def test_valid_drafts_have_no_errors() -> None:
         (mcq_draft(options=[OptionDraft("a", True), OptionDraft("b", True)]), "Tam olarak bir doğru"),
         (classic_draft(accepted_answers=[]), "En az bir kabul edilen"),
         (classic_draft(accepted_answers=["  ", ""]), "En az bir kabul edilen"),
-        (mcq_draft(type="code"), "Final'de eklenecek"),
     ],
 )
 def test_validation_errors(draft: QuestionDraft, expected: str) -> None:
@@ -124,7 +129,7 @@ def test_make_preview_shortens_to_single_line() -> None:
 
 
 def test_seeded_bank_lists_all_questions(seeded_db) -> None:
-    assert len(qb.list_questions()) == 20
+    assert len(qb.list_questions()) == 23
 
 
 # ---------------------------------------------------------------------------
@@ -299,3 +304,134 @@ def test_create_question_with_too_many_points_fails(empty_db) -> None:
 @pytest.mark.parametrize("given, expected", [(150, 100), (0.1, 0.5), (25, 25), (float("nan"), 0.5)])
 def test_clamp_points(given: float, expected: float) -> None:
     assert qb.clamp_points(given) == expected
+
+
+# ---------------------------------------------------------------------------
+# Kod soruları (FİNAL)
+# ---------------------------------------------------------------------------
+
+def code_draft(**changes) -> QuestionDraft:
+    """Geçerli bir kod sorusu; `changes` CodeDraft alanlarını değiştirir."""
+    code = CodeDraft(
+        starter_code="#include <stdio.h>\nint main(void) { return 0; }\n",
+        expected_time="O(n)", expected_space="O(1)", input_generator="array_n",
+        sizes=[1000, 2000, 4000], time_limit_ms=2000, memory_limit_mb=64,
+        test_cases=[
+            TestCaseDraft("3\n1 2 3\n", "6\n", False),
+            TestCaseDraft("1\n5\n", "5\n", True),
+        ],
+    )
+    for key, value in changes.items():
+        setattr(code, key, value)
+    return QuestionDraft(
+        type="code", text="Dizinin toplamını yazdırın.", category_id=None,
+        default_points=20, code=code,
+    )
+
+
+def test_valid_code_draft_has_no_errors() -> None:
+    assert qb.validate_draft(code_draft()) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({"test_cases": []}, "En az bir test"),
+        ({"test_cases": [TestCaseDraft("1\n", "1\n", True)]}, "görünür olmalı"),
+        ({"test_cases": [TestCaseDraft("1\n", "1\n", False), TestCaseDraft("1", "2\n", True)]}, "Aynı girdiye"),
+        ({"test_cases": [TestCaseDraft("1\n", "  \n", False)]}, "beklenen çıktısı boş"),
+        ({"expected_time": ""}, "zaman karmaşıklığını seçin"),
+        ({"expected_time": "O(n!)"}, "zaman karmaşıklığını seçin"),
+        ({"expected_space": ""}, "bellek karmaşıklığını seçin"),
+        ({"expected_space": "O(log n)"}, "bellek karmaşıklığını seçin"),
+        ({"input_generator": "yok"}, "üretecini seçin"),
+        ({"sizes": [1000, 2000]}, "Boyut sayısı"),
+        ({"sizes": list(range(10, 31))}, "Boyut sayısı"),
+        ({"sizes": [1000, 1000, 2000]}, "kesin artan"),
+        ({"sizes": [4000, 2000, 1000]}, "kesin artan"),
+        ({"sizes": [1, 2, 3]}, "en az 2"),
+        ({"sizes": [1000, 2000, 5_000_000]}, "en fazla"),
+        ({"time_limit_ms": 50}, "Süre sınırı"),
+        ({"time_limit_ms": 20000}, "Süre sınırı"),
+        ({"memory_limit_mb": 8}, "Bellek sınırı"),
+        ({"memory_limit_mb": 1024}, "Bellek sınırı"),
+    ],
+)
+def test_code_validation_errors(changes: dict, expected: str) -> None:
+    errors = qb.validate_draft(code_draft(**changes))
+    assert any(expected in e for e in errors), errors
+
+
+def test_code_question_without_code_part_is_invalid() -> None:
+    draft = code_draft()
+    draft.code = None
+    assert qb.validate_draft(draft)
+
+
+def test_create_and_get_code_question(empty_db) -> None:
+    question_id = qb.create_question(code_draft())
+    code = qb.get_question(question_id).draft.code
+    assert code is not None
+    assert (code.expected_time, code.expected_space) == ("O(n)", "O(1)")
+    assert code.input_generator == "array_n"
+    assert code.sizes == [1000, 2000, 4000]
+    assert [(t.input, t.expected_output, t.is_hidden) for t in code.test_cases] == [
+        ("3\n1 2 3\n", "6\n", False), ("1\n5\n", "5\n", True),
+    ]
+
+
+def test_create_rejects_invalid_code_question(empty_db) -> None:
+    with pytest.raises(QuestionBankError):
+        qb.create_question(code_draft(test_cases=[]))
+
+
+def test_update_code_question_replaces_tests(empty_db) -> None:
+    question_id = qb.create_question(code_draft())
+    qb.update_question(question_id, code_draft(
+        expected_time="O(n^2)", sizes=[100, 200, 400, 800],
+        test_cases=[TestCaseDraft("0\n", "0\n", False)],
+    ))
+    code = qb.get_question(question_id).draft.code
+    assert code.expected_time == "O(n^2)" and code.sizes == [100, 200, 400, 800]
+    assert len(code.test_cases) == 1
+
+
+def test_update_code_to_mcq_removes_code_data(empty_db) -> None:
+    question_id = qb.create_question(code_draft())
+    qb.update_question(question_id, mcq_draft())
+    detail = qb.get_question(question_id)
+    assert detail.draft.code is None
+    with get_session() as session:
+        assert session.get(Question, question_id).test_cases == []
+
+
+def test_code_question_in_started_exam_cannot_be_edited(empty_db) -> None:
+    question_id = qb.create_question(code_draft())
+    add_to_exam(question_id, "running")
+    with pytest.raises(QuestionBankError):
+        qb.update_question(question_id, code_draft(time_limit_ms=3000))
+
+
+def test_duplicate_copies_code_data(empty_db) -> None:
+    original_id = qb.create_question(code_draft())
+    copy_id = qb.duplicate_question(original_id)
+    assert copy_id != original_id
+    original = qb.get_question(original_id).draft.code
+    copy = qb.get_question(copy_id).draft.code
+    assert copy == original
+    # Kopyayı değiştirmek aslını etkilemez
+    qb.update_question(copy_id, code_draft(test_cases=[TestCaseDraft("1\n", "1\n", False)]))
+    assert len(qb.get_question(original_id).draft.code.test_cases) == 2
+
+
+def test_preview_code_question_shows_only_visible_tests(empty_db) -> None:
+    preview = qb.preview_question(qb.create_question(code_draft()))
+    assert preview.type == "code"
+    assert [(t.input, t.expected_output) for t in preview.sample_tests] == [("3\n1 2 3\n", "6\n")]
+    assert "1\n5\n" not in preview.model_dump_json()  # gizli test sızmaz
+
+
+def test_delete_code_question_removes_tests(empty_db) -> None:
+    question_id = qb.create_question(code_draft())
+    assert qb.delete_question(question_id) == "deleted"
+    assert qb.list_questions() == []

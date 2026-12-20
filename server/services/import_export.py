@@ -4,6 +4,9 @@ export_results_xlsx(): sınav sonuçlarını üç sayfalı bir .xlsx dosyasına 
   1. "Özet"         — katılım, ortalama, medyan, en yüksek/düşük, standart sapma
   2. "Öğrenciler"   — öğrenci bazlı puan listesi
   3. "Soru Analizi" — soru bazlı başarı oranları ve test sorularında şık dağılımı
+Sınavda kod sorusu (FİNAL) varsa iki sayfa daha eklenir:
+  4. "Kod Sonuçları" — öğrenci × kod sorusu: derleme, test, karmaşıklık, puan dökümü
+  5. "Kod Özeti"     — kod sorusu başına sınıf özeti (dağılımlar, uyum oranları)
 Veriler results.py'den alınır; bu dosya sadece biçimlendirme ile ilgilenir.
 
 Öğrenci içe aktarma, iki adım:
@@ -34,7 +37,15 @@ from server.db.session import write_session
 from server.services import results, students
 from server.services.auth import hash_password
 from server.services.question_bank import TYPE_LABELS, turkish_lower
-from server.services.results import STATUS_LABELS, ExamSummary, QuestionStat, StudentResultRow
+from server.services.results import (
+    STATUS_LABELS,
+    CodeQuestionStat,
+    CodeStudentRow,
+    ExamSummary,
+    QuestionStat,
+    StudentResultRow,
+)
+from shared import config
 
 HEADER_FONT = Font(bold=True, color="FFFFFF")
 HEADER_FILL = PatternFill("solid", fgColor="2563EB")
@@ -56,6 +67,11 @@ def export_results_xlsx(exam_id: int, path: Path | str) -> None:
     _write_summary(workbook.active, summary)
     _write_students(workbook.create_sheet("Öğrenciler"), results.student_results(exam_id))
     _write_questions(workbook.create_sheet("Soru Analizi"), results.question_stats(exam_id))
+    code_stats = results.code_question_stats(exam_id)
+    if code_stats:   # kod sorusu yoksa bu sayfalar hiç eklenmez
+        code_rows = {s.question_id: results.code_student_rows(exam_id, s.question_id) for s in code_stats}
+        _write_code_results(workbook.create_sheet("Kod Sonuçları"), code_stats, code_rows)
+        _write_code_summary(workbook.create_sheet("Kod Özeti"), code_stats)
     workbook.save(path)
 
 
@@ -70,7 +86,8 @@ def _write_summary(sheet: Worksheet, summary: ExamSummary) -> None:
     rows: list[tuple[str, object, str | None]] = [
         ("Sınıf", summary.class_name, None),
         ("Tam puan", summary.max_score, POINTS_FORMAT),
-        ("Sınıf mevcudu", summary.expected_count, None),
+        ("Sınıf mevcudu (güncel)", summary.current_class_count, None),
+        ("Rapor öğrenci sayısı", summary.expected_count, None),
         ("Katılan (gönderen)", summary.participant_count, None),
         ("Puanlanan", summary.graded_count, None),
         ("Ortalama", summary.average, "0.00"),
@@ -99,7 +116,7 @@ def _write_students(sheet: Worksheet, rows: list[StudentResultRow]) -> None:
         sheet.append([
             row.student_no,
             row.full_name,
-            STATUS_LABELS[row.status],
+            "Puanlanıyor" if row.status == "submitted" and row.score is None else STATUS_LABELS[row.status],
             row.score,
             row.correct if row.submission_id else None,
             row.wrong if row.submission_id else None,
@@ -151,6 +168,92 @@ def _write_option_table(sheet: Worksheet, stats: list[QuestionStat]) -> None:
                 cell = sheet.cell(row=row, column=col, value=value)
                 if option.is_correct:
                     cell.fill = CORRECT_FILL
+
+
+FIT_TEXT = {1: "Uygun", 0.5: "Bir sınıf kötü", 0: "Uygun değil"}
+
+
+def _complexity_text(label: str | None) -> str | None:
+    """'O(n^2)' → 'O(n²)'; None (ölçülmedi) boş hücre."""
+    return config.complexity_display(label) if label else None
+
+
+def _fit_text(measured: str | None, fit: float | None) -> str | None:
+    """Sınıfı belirlenemeyen ölçümü ölçülmüş bir sınıfla karıştırma."""
+    if fit is None:
+        return None
+    if measured is None:
+        if fit == 0.5:
+            return "Ölçüm yetersiz"
+        if fit == 0:
+            return "Belirlenemedi (uygun değil)"
+        return "Belirlenemedi"
+    return FIT_TEXT.get(fit)
+
+
+def _compiled_text(row: CodeStudentRow) -> str:
+    if row.is_blank:
+        return "Boş"
+    return "—" if row.compiled is None else "Evet" if row.compiled else "Hayır"
+
+
+def _write_code_results(sheet: Worksheet, stats: list[CodeQuestionStat],
+                        rows_by_question: dict[int, list[CodeStudentRow]]) -> None:
+    """Öğrenci × kod sorusu: derleme, test, ölçülen/beklenen karmaşıklık, puan dökümü."""
+    headers = ["Öğrenci No", "Ad Soyad", "Soru", "Derlendi", "Geçen Test", "Toplam Test",
+               "Ölçülen Zaman", "Beklenen Zaman", "Zaman Uyumu",
+               "Ölçülen Bellek", "Beklenen Bellek", "Bellek Uyumu",
+               "Test Puanı", "Karmaşıklık Puanı", "Toplam", "Elle Kontrol", "Puan Elle Verildi"]
+    _write_header(sheet, headers)
+    for stat in stats:
+        for row in rows_by_question[stat.question_id]:
+            sheet.append([
+                row.student_no, row.full_name, f"Soru {stat.order}", _compiled_text(row),
+                row.passed, row.total,
+                _complexity_text(row.time_complexity), _complexity_text(row.expected_time),
+                _fit_text(row.time_complexity, row.time_fit),
+                _complexity_text(row.space_complexity), _complexity_text(row.expected_space),
+                _fit_text(row.space_complexity, row.space_fit),
+                row.test_points, row.complexity_points, row.points,
+                "Evet" if row.needs_review else "Hayır",
+                "Evet" if row.is_manual else "Hayır",
+            ])
+            if row.is_blank:
+                for cell in sheet[sheet.max_row]:
+                    cell.font = MUTED_FONT
+    for column in (13, 14, 15):
+        _format_column(sheet, column, POINTS_FORMAT)
+    _finish_table(sheet)
+
+
+def _distribution_text(distribution: dict[str, int]) -> str:
+    """{'O(n)': 2, 'O(n^2)': 1} → 'O(n): 2, O(n²): 1'"""
+    return ", ".join(
+        f"{config.complexity_display(label)}: {count}" for label, count in distribution.items()
+    )
+
+
+def _write_code_summary(sheet: Worksheet, stats: list[CodeQuestionStat]) -> None:
+    """Kod sorusu başına sınıf özeti. Oranlar sadece puanlanmış kâğıtlar ve boş olmayan cevaplar üzerinden."""
+    headers = ["Soru No", "Soru", "Puan", "Cevaplayan", "Derlenen", "Ort. Test Geçme",
+               "Tüm Testleri Geçen", "Ort. Puan",
+               "Beklenen Zaman", "Zaman Dağılımı", "Zaman Uyumu",
+               "Beklenen Bellek", "Bellek Dağılımı", "Bellek Uyumu", "Elle Kontrol"]
+    _write_header(sheet, headers)
+    for stat in stats:
+        sheet.append([
+            stat.order, stat.text, stat.max_points, stat.answered,
+            stat.compiled_rate, stat.test_rate, stat.correct, stat.average_points,
+            _complexity_text(stat.expected_time), _distribution_text(stat.time_distribution),
+            stat.time_fit_rate,
+            _complexity_text(stat.expected_space), _distribution_text(stat.space_distribution),
+            stat.space_fit_rate, stat.review_count,
+        ])
+    _format_column(sheet, 3, POINTS_FORMAT)
+    for column in (5, 6, 11, 14):
+        _format_column(sheet, column, PERCENT_FORMAT)
+    _format_column(sheet, 8, "0.00")
+    _finish_table(sheet)
 
 
 # ---------------------------------------------------------------------------

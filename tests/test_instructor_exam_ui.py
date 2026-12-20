@@ -18,11 +18,11 @@ from instructor_app.ui.exam_editor_dialog import ExamEditorDialog
 from instructor_app.ui.live_panel import IN_EXAM, OFFLINE, SUBMITTED, LivePanelPage
 from instructor_app.ui.logs import LogsPage
 from instructor_app.ui.question_bank import ROW_ROLE
-from scripts.seed import DRAFT_EXAM_TITLE
+from scripts.seed import CODE_EXAM_TITLE, DRAFT_EXAM_TITLE
 from server.db.models import Exam, User, utcnow
 from server.db.session import get_session
 from server.net.ws_server import ConnectedStudent
-from server.services import exam_admin, exam_session
+from server.services import code_eval, exam_admin, exam_session
 from server.services.event_log import Event, log_event
 
 
@@ -118,6 +118,9 @@ def test_editor_read_only_mode(instructor: User) -> None:
 # ---------------------------------------------------------------------------
 
 def test_builder_start_emits_signal(instructor: User, monkeypatch: pytest.MonkeyPatch) -> None:
+    with get_session() as session:  # tabloda tek (deneme) sınavı kalsın
+        extra = session.scalar(select(Exam.id).where(Exam.title == CODE_EXAM_TITLE))
+    exam_admin.delete_exam(extra)
     page = ExamBuilderPage(FakeServer(), instructor)
     monkeypatch.setattr(page, "_confirm_start", lambda row: True)
     started: list[int] = []
@@ -185,10 +188,7 @@ def test_live_panel_extend_and_stop(instructor: User, monkeypatch: pytest.Monkey
     assert server.extended == [(exam_id, 5)]
     assert panel.ends_at == old_end + timedelta(minutes=5)
 
-    monkeypatch.setattr(
-        live_panel.QMessageBox, "question",
-        staticmethod(lambda *args, **kwargs: live_panel.QMessageBox.StandardButton.Yes),
-    )
+    monkeypatch.setattr(live_panel, "ask_yes_no", lambda *args, **kwargs: True)
     panel._stop()
     assert panel.snapshot.status == "finished"
     assert not panel.stop_button.isEnabled()
@@ -310,3 +310,37 @@ def test_editor_clamps_old_out_of_range_default_points(
     editor._add_rows([replace(row, default_points=150)])
     assert editor.points() == [100]
     assert shown and "sınıra çekildi" in shown[0]
+
+
+# ---------------------------------------------------------------------------
+# gcc yok uyarıları
+# ---------------------------------------------------------------------------
+
+def test_start_warns_when_code_cannot_be_evaluated(
+    instructor: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = {row.title: row for row in exam_admin.list_exams()}
+    code_row, plain_row = rows[CODE_EXAM_TITLE], rows[DRAFT_EXAM_TITLE]
+    warnings = ExamBuilderPage._start_warnings
+    monkeypatch.setattr(code_eval, "compiler_available", lambda: False)
+    assert "Kod soruları değerlendirilemeyecek" in warnings(code_row, 0)[0]
+    assert warnings(plain_row, 0) == []
+    monkeypatch.setattr(code_eval, "compiler_available", lambda: True)
+    assert warnings(code_row, 0) == []
+    assert warnings(code_row, 3) == ["Dikkat: 3 öğrenci henüz bağlanmadı."]
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_main_window_shows_missing_compiler(instructor: User, missing: bool) -> None:
+    from PySide6.QtWidgets import QLabel
+
+    from instructor_app.main import MainWindow
+
+    server, bridge = FakeServer(), ServerBridge()
+    server.port = 8765
+    if missing:
+        bridge.on_evaluator_missing()
+    window = MainWindow(server, bridge, instructor)
+    texts = [label.text() for label in window.statusBar().findChildren(QLabel)]
+    assert ("C derleyicisi bulunamadı" in texts) is missing
+    window.deleteLater()

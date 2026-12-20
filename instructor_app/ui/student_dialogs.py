@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from instructor_app.ui.widgets import make_button, make_error_box, show_errors
+from instructor_app.ui.widgets import PaddedDelegate, make_button, make_error_box, show_errors
 from server.services import import_export, students
 from server.services.exam_admin import ClassRow
 from server.services.import_export import ImportPreview, ImportRow
@@ -165,6 +165,7 @@ def _table(headers: list[str], rows: list[list[object]]) -> QTableWidget:
     table = QTableWidget(len(rows), len(headers))
     table.setHorizontalHeaderLabels(headers)
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    table.setItemDelegate(PaddedDelegate(table))
     table.verticalHeader().hide()
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     table.horizontalHeader().setStretchLastSection(True)

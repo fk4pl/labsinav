@@ -6,3 +6,4 @@ dist/
 build/
 *.spec
 !build_tools/*.spec
+tools/mingw/

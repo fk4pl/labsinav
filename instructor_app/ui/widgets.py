@@ -2,9 +2,61 @@
 
 from datetime import datetime
 
-from PySide6.QtWidgets import QLabel, QPushButton, QWidget
+from PySide6.QtCore import QEvent, QModelIndex, QObject, QSize
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QComboBox,
+    QFrame,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QWidget,
+)
 
 from shared.theme import MONO_FONT_FAMILY
+
+CELL_EXTRA_WIDTH = 16
+
+
+class PaddedDelegate(QStyledItemDelegate):
+    """Hücreye biraz fazla genişlik ister. Windows stili kenar boşluğunu genişlik hesabına katmadığı için
+    içeriğe göre ayarlanan sütunlarda kısa yazılar bile "Görü…" diye kesiliyordu."""
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        size = super().sizeHint(option, index)
+        return QSize(size.width() + CELL_EXTRA_WIDTH, size.height())
+
+
+class _IgnoreWheel(QObject):
+    """Fare tekerleği açılır kutunun veya sayı kutusunun değerini değiştirmesin, sayfayı kaydırsın."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Wheel:
+            event.ignore()
+            return True
+        return False
+
+
+def make_scrollable(content: QWidget) -> QScrollArea:
+    """Uzun formu kaydırılabilir yapar; küçük ekranda pencerenin altındaki düğmeler görünür kalır."""
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidget(content)
+    wheel_filter = _IgnoreWheel(area)
+    for kind in (QComboBox, QAbstractSpinBox):
+        for box in content.findChildren(kind):
+            box.installEventFilter(wheel_filter)
+    return area
+
+
+def fit_to_screen(dialog: QWidget, width: int, height: int) -> None:
+    """Pencereyi istenen boyutta açar ama ekrandan (görev çubuğu hariç) uzun yapmaz."""
+    title_bar = 40
+    available = dialog.screen().availableGeometry()
+    dialog.resize(min(width, available.width()), min(height, available.height() - title_bar))
 
 
 def set_monospace(widget: QWidget, enabled: bool) -> None:

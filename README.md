@@ -30,6 +30,16 @@ Her `main` güncellemesinde GitHub Actions iki Windows uygulamasını kendisi de
    Klasördeki diğer dosyalar (`_internal`) .exe ile birlikte kalmalıdır; sadece .exe'yi kopyalamayın.
    Masaüstüne kısayol için .exe'ye sağ tık → **Kısayol oluştur**.
 
+**Kod soruları için gcc (sadece eğitmen bilgisayarı).** gcc, boyutu büyük olduğu için .exe paketine konmamıştır:
+
+1. [winlibs.com](https://winlibs.com) adresinden **Win64, UCRT** sürümünün zip'ini indirin.
+2. Eğitmen klasörünün yolunda Türkçe karakter veya boşluk olmasın (ör. `C:\LabSinav-Egitmen`).
+3. Zip'teki `mingw64` klasörünün **içindekileri** `C:\LabSinav-Egitmen\tools\mingw\` altına çıkarın.
+   Sonuçta `C:\LabSinav-Egitmen\tools\mingw\bin\gcc.exe` dosyası olmalı.
+4. Uygulamayı yeniden açın. Altta kırmızı "C derleyicisi bulunamadı" yazısı görünmüyorsa gcc bulunmuştur.
+
+gcc bilgisayarda zaten kuruluysa (`PATH`'te) bu adımlar gerekmez. Öğrenci bilgisayarında gcc hiç gerekmez.
+
 > İlk açılışta **"Windows bilgisayarınızı korudu"** uyarısı çıkarsa **Ek bilgi → Yine de çalıştır**.
 > Antivirüs uyarısı ve diğer sorunlar için: [docs/SORUN_GIDERME.md](docs/SORUN_GIDERME.md).
 > Elle derleme başlatmak için: Actions → Build Windows → **Run workflow**.
@@ -146,7 +156,8 @@ python -m scripts.seed --students 80    # 80 öğrenci (40 + 40), yük testi iç
 
 Öğrencilerin ilk yarısı **"1. Öğretim A"**, ikinci yarısı **"1. Öğretim B"** sınıfındadır
 (varsayılan: `260101001`–`260101015` A, `260101016`–`260101030` B).
-Örnek sınav ("C Programlama — Ara Sınav Denemesi", 10 soru, 100 puan) A sınıfına aittir.
+İki örnek sınav A sınıfına aittir: "C Programlama — Ara Sınav Denemesi" (10 soru, 100 puan) ve
+"Final Demo — Kod Sınavı" (3 kod + 4 test sorusu, 100 puan).
 
 ---
 
@@ -229,10 +240,59 @@ pip install -r requirements-build.txt
 pyinstaller --noconfirm build_tools/LabSinav-Egitmen.spec
 pyinstaller --noconfirm build_tools/LabSinav-Ogrenci.spec
 dist\LabSinav-Ogrenci\LabSinav-Ogrenci.exe --smoke-test   # açılıp hemen çıkıyorsa paket sağlam
+dist\LabSinav-Egitmen\LabSinav-Egitmen.exe --smoke-test   # gcc varsa küçük bir C programını da derleyip çalıştırır
 ```
+
+Bulunan gcc'nin yolu `%LOCALAPPDATA%\LabSinav\logs\instructor.log` dosyasına yazılır.
 
 Çıktı `dist/LabSinav-Egitmen/` ve `dist/LabSinav-Ogrenci/` klasörleridir. İkonu değiştirmek için
 `build_tools/make_icons.py` düzenlenip `python build_tools/make_icons.py` çalıştırılır.
+
+---
+
+## Kod soruları (C programlama — FİNAL)
+
+Kod sorusunda öğrenci C programı yazar; **sunucu (eğitmen bilgisayarı)** derler, test girdileriyle çalıştırır ve
+zaman/bellek karmaşıklığını ölçer. Öğrenci bilgisayarında derleyici gerekmez.
+
+**gcc gereksinimi (sadece eğitmen bilgisayarında).** Sunucu `gcc`'yi şu sırayla arar:
+1. `LABSINAV_GCC` ortam değişkeni (tam yol): `$env:LABSINAV_GCC = "C:\mingw64\bin\gcc.exe"`
+2. Proje (veya .exe) klasöründeki `tools/mingw/bin/gcc.exe` (taşınabilir MinGW; git'e girmez, zip'e konmaz)
+3. `PATH`'teki `gcc`
+
+Kurulumu denemek için: `gcc --version`. Bulunamazsa öğrenci "Sunucuda C derleyicisi bulunamadı" görür
+(bkz. `docs/SORUN_GIDERME.md`). Kod cevapları yine kaydedilir; gcc kurulduktan sonra uygulama açılışta
+puanlanmamış kâğıtları tekrar dener.
+
+**Değerlendirme.** `gcc -std=c11 -O0 -Wall -static`. Puan: `soru_puanı × (weight_tests × p + weight_complexity × u × p)`
+(`p` = geçen/toplam test, `u` = karmaşıklık uygunluğu). Öğrenci uygulamasında **Derle ve Test Et** (görünür testler,
+gizli testlerde sadece geçti/kaldı) ve **Karmaşıklığı Ölç** düğmeleri vardır.
+
+**Soru yazarken deneme.** Kod sorusu penceresindeki **Referans çözümle dene…** düğmesi, eğitmenin kendi çözümünü
+sorunun testleri ve boyutlarıyla çalıştırır; ölçülen karmaşıklık beklenenden farklıysa ne yapılacağını söyler.
+
+**Komut satırından ölçüm** (aynı iş, uygulamayı açmadan):
+
+```bash
+python -m scripts.analyze_code scripts/demo_code/s2_kadane_akis.c --generator array_n --sizes 125,250,500,1000,2000,4000,8000,16000 --expected-time "O(n)"
+```
+
+`--generator`: `int_n`, `array_n`, `sorted_array_n`, `string_n`. Örnek çözümler ve beklenen karmaşıklıkları:
+`scripts/demo_code/README.md`.
+
+**Sınırlar.**
+- Test başına süre ve bellek sınırı soruda ayarlanır (varsayılan 2000 ms, 64 MB). Program çıktısı en fazla 64 000 bayt okunur.
+- Öğrenci başına `run_code` arası en az 3 sn, `measure_code` arası en az 20 sn; aynı anda tek istek.
+- Karmaşıklık ölçümü **tahmindir**: süre duvar saatiyle ölçülür; n ile n log n ayrılamaz (O(n) beklenirken
+  O(n log n) çıkarsa puan kırılmaz), O(log n) ile O(1) da ayrılamaz (beklenenden iyi sayılır).
+  Ölçülemeyen durumlarda rapor "elle kontrol edin" der.
+- Windows hedef platformdur (Job Object ile bellek sınırı ve süreç kısıtı); Linux desteği "en iyi çaba"dır.
+
+**Güvenlik notu.** Öğrenci kodu eğitmen bilgisayarında çalışır. Alınan önlemler: ASCII yollu geçici klasör,
+yalnızca izin verilen başlık dosyaları (`stdio.h`, `stdlib.h`, `math.h`…), yasak çağrı listesi (`system`, `fopen`,
+`socket`, `asm` …) derlemeden önce reddedilir; Windows'ta Job Object ile bellek sınırı, tek süreç sınırı ve
+süre aşımında sonlandırma. Bu önlemler **atlatılabilir** (tam bir sandbox değildir); sınavı gözetim altındaki
+laboratuvarda, eğitmen bilgisayarında önemli veri yokken ve ağda yalnızca sınav öğrencileri varken yapın.
 
 ---
 
@@ -265,6 +325,33 @@ Hata alan öğrenci              : 0
 - `save_answer` süreleri birkaç on milisaniyeyi geçmemeli; yüzlerce ms'lik süreler sunucu bilgisayarının zorlandığını gösterir.
 - `-n` değeri sınavın sınıfındaki öğrenci sayısını geçmemeli; başka sınıftaki öğrenciler sınav başlamadığı için bekler.
 
+### 40 öğrenciyle kod sorulu yük testi
+
+Gerçek laboratuvardan önce, **Final Demo — Kod Sınavı** ile 40 öğrenci simüle edilir. Eğitmen bilgisayarında
+`gcc` kurulu olmalıdır (yukarıdaki "Kod soruları" bölümü).
+
+1. Veriyi hazırlayın (**mevcut veri tabanını siler**): `python -m scripts.seed --students 80`
+   (A sınıfı: `260101001`–`260101040`; kod sınavı A sınıfına aittir).
+2. Eğitmen uygulamasını açın: `python -m instructor_app.main` (`egitmen / egitmen123`).
+   Kısa deneme için **Final Demo — Kod Sınavı**'nın süresini düzenleyip 5–10 dakika yapın.
+3. Başka bir terminalde: `python -m scripts.fake_students -n 40` (sunucuyu kendisi bulur; başka bilgisayardan
+   çalıştırıyorsanız `--host <eğitmen IP'si>` ekleyin). 40 öğrencinin bağlandığını Canlı Panel'de görün.
+4. Eğitmen uygulamasından sınavı **Başlat**'a basın. Sahte öğrenciler demo çözümlerinden rastgele seçip
+   (doğru O(n), O(n²), derleme hatası) `save_answer` ile kaydeder, ortalama dakikada `--run-rate` (4) kez
+   `run_code`, yarısı (`--measure 0.5`) 1–2 kez `measure_code` gönderir.
+5. Sınav bitince özeti okuyun. Beklenen: **Hata alan öğrenci 0**, **Gizli test bilgisi sızıntısı 0**
+   (0'dan büyükse HATA), `run_result` p95 birkaç saniye, `save_answer` p95 onlarca ms'yi geçmiyor.
+   `RUN_BUSY` beklenen bir cevaptır (bekleme süresi kuralı), hata sayılmaz.
+   Ölçüm kuyruğunda en uzun bekleme 3 dakikayı aşarsa özet `shared/config.py` ayarı önerir
+   (`MEASURE_COOLDOWN_SEC`, `STUDENT_MEASURE_BUDGET_SEC`).
+6. Sonuçlar ekranında 40 kâğıdın puanlanmasının ne kadar sürdüğüne bakın (ve sınav sürerken uygulamayı kapatmayı
+   deneyin: birkaç saniyede kapanmalı).
+
+Kod sorusuna özel özet satırları: `run_code gönderilen`, `run_result ort. / p95 / en yavaş`, `RUN_BUSY`,
+`measure_result ort. / p95 / en yavaş`, `MEASURE kuyruğunda en uzun bekleme`, `Yük altında doğru sınıflanan`
+(demo çözümlerinin ölçülen karmaşıklığı `scripts/demo_code/README.md`'deki beklenenle aynı mı).
+Not: S3'ün döngülü çözümü seed'deki boyutlarla (n ≤ 40) yüksüz bile O(1) ölçülür; bu yüzden zamanı sınıflamaya katılmaz.
+
 Seçenekler (`python -m scripts.fake_students --help`):
 
 | Seçenek | Varsayılan | Anlamı |
@@ -275,6 +362,8 @@ Seçenekler (`python -m scripts.fake_students --help`):
 | `--min-delay`, `--max-delay` | 1, 5 | iki kayıt arası bekleme (sn); yoğun test için ör. `0.05` ve `0.3` |
 | `--early`, `--reconnect`, `--focus` | 0.2, 0.2, 0.3 | erken gönderen, bağlantı koparan, pencereden çıkan oranı |
 | `--seed` | — | aynı sayı verilirse aynı rastgele davranış (tekrarlanabilir test) |
+| `--run-rate` | 4 | kod sorusunda öğrenci başına dakikada ortalama `run_code` (bekleme süresi 3 sn'nin altına inmez) |
+| `--measure` | 0.5 | sınav boyunca 1–2 kez `measure_code` gönderen öğrencilerin oranı |
 
 Başka bilgisayardan çalıştırmak için: `python -m scripts.fake_students -n 40 --host 192.168.1.20`
 

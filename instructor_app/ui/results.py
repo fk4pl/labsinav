@@ -6,37 +6,56 @@ Yukarıdan aşağıya:
   - Alt sekmeler:
       "Öğrenciler"   → sıralanabilir tablo; çift tıklayınca öğrenci detayı açılır
       "Soru Analizi" → soru tablosu, başarı oranı grafiği, seçili test sorusunun şık dağılımı
+      "Kod Analizi"  → (sadece sınavda kod sorusu varsa) kod sorularının sınıf analizi, code_report.py
 
 Veriler server/services/results.py'den okunur; sekme her açıldığında yenilenir.
 Puanlama gönderimden sonra arka planda yapıldığı için birkaç saniye "Puanlanıyor…" görünebilir.
+"Yeniden puanla" da arka planda çalışır (kod soruları dakikalar sürebilir); arayüz donmaz.
 """
 
+import logging
 import re
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelection, QModelIndex, QSortFilterProxyModel, QStandardPaths, Qt
+from PySide6.QtCore import (
+    QItemSelection,
+    QModelIndex,
+    QObject,
+    QSortFilterProxyModel,
+    QStandardPaths,
+    Qt,
+    Signal,
+)
 from PySide6.QtGui import QBrush, QColor, QShowEvent, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QApplication,
     QComboBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSplitter,
-    QTableView,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from evaluator.runner import EvaluationCancelled
 from instructor_app.ui.bar_chart import Bar, BarChart
+from instructor_app.ui.code_report import CodeAnalysisTab
 from instructor_app.ui.result_detail import StudentResultDialog, format_local_time
+from instructor_app.ui.result_widgets import (
+    OTHER_OPTION_COLOR,
+    ROW_ROLE,
+    SummaryCard,
+    format_percent,
+    make_item,
+    make_table,
+    rate_color,
+)
 from instructor_app.ui.widgets import format_points
 from server.services import grading, import_export, results
 from server.services.grading import GradingError
@@ -48,100 +67,70 @@ from server.services.results import (
     ResultsError,
     StudentResultRow,
 )
-from shared.theme import DANGER, MUTED, SUCCESS
+from shared.theme import MUTED, SUCCESS, ask_yes_no
 
 STUDENT_COLUMNS = ["Öğrenci No", "Ad Soyad", "Durum", "Puan", "Doğru", "Yanlış", "Boş",
-                   "Gönderim", "Otomatik"]
+                   "Kod testleri", "Gönderim", "Otomatik"]
 QUESTION_COLUMNS = ["No", "Tür", "Soru", "Puan", "Doğru", "Yanlış", "Boş", "Doğru %", "Ort. Puan %"]
+logger = logging.getLogger(__name__)
 
-ROW_ROLE = Qt.ItemDataRole.UserRole + 1   # satırın veri nesnesi (StudentResultRow / QuestionStat)
-SORT_ROLE = Qt.ItemDataRole.UserRole + 2  # sıralamada kullanılan değer (sayı/metin)
-
-WARNING_COLOR = "#f59e0b"
-OTHER_OPTION_COLOR = "#94a3b8"
+CODE_TAB_INDEX = 2
 
 
-def format_percent(rate: float | None) -> str:
-    """0.675 → '%68' (Türkçede yüzde işareti başta yazılır)."""
-    return "—" if rate is None else f"%{rate * 100:.0f}"
+class RegradeRunner(QObject):
+    """grading.regrade_exam'i arka plan thread'inde çalıştırır; sonucu Qt sinyaliyle bildirir.
 
+    Kod soruları olan sınavın yeniden puanlanması dakikalar sürebilir; arayüz donmasın diye
+    ayrı thread kullanılır. Thread 'daemon': uygulama kapanırken beklenmez (sunucu kapanınca
+    değerlendirme zaten iptal edilir, yarım kalan kâğıtlar sonraki açılışta puanlanır).
+    """
 
-def rate_color(rate: float | None) -> str:
-    """Başarı oranına göre renk: yüksek yeşil, orta turuncu, düşük kırmızı."""
-    if rate is None:
-        return MUTED
-    if rate >= 0.7:
-        return SUCCESS
-    if rate >= 0.4:
-        return WARNING_COLOR
-    return DANGER
+    succeeded = Signal(int)   # puanlanan kâğıt sayısı
+    failed = Signal(str)      # Türkçe hata mesajı
 
+    def start(self, exam_id: int) -> None:
+        threading.Thread(target=self._run, args=(exam_id,), daemon=True).start()
 
-def make_item(text: str, sort_value: object = None, align_right: bool = False) -> QStandardItem:
-    """Tablo hücresi. sort_value verilmezse metne göre sıralanır."""
-    item = QStandardItem(text)
-    item.setEditable(False)
-    item.setData(text if sort_value is None else sort_value, SORT_ROLE)
-    if align_right:
-        item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-    return item
-
-
-def make_table(model: QStandardItemModel, stretch_column: int) -> tuple[QTableView, QSortFilterProxyModel]:
-    """Başlığa tıklayınca sıralanan, sadece okunur tablo."""
-    proxy = QSortFilterProxyModel()
-    proxy.setSourceModel(model)
-    proxy.setSortRole(SORT_ROLE)
-    proxy.setSortLocaleAware(True)  # Türkçe harfler (ç, ğ, ı, ö, ş, ü) doğru sıralansın
-    table = QTableView()
-    table.setModel(proxy)
-    table.setSortingEnabled(True)
-    table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
-    table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-    table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-    table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-    table.setAlternatingRowColors(True)
-    table.verticalHeader().hide()
-    header = table.horizontalHeader()
-    header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-    header.setSectionResizeMode(stretch_column, QHeaderView.ResizeMode.Stretch)
-    return table, proxy
-
-
-class SummaryCard(QFrame):
-    """Üstteki küçük bilgi kartı: başlık + büyük değer."""
-
-    def __init__(self, title: str, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setObjectName("card")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 10, 16, 10)
-        title_label = QLabel(title)
-        title_label.setObjectName("subtitle")
-        self.value_label = QLabel("—")
-        self.value_label.setObjectName("title")
-        layout.addWidget(title_label)
-        layout.addWidget(self.value_label)
-
-    def set_value(self, text: str) -> None:
-        self.value_label.setText(text)
+    def _run(self, exam_id: int) -> None:
+        try:
+            self.succeeded.emit(grading.regrade_exam(exam_id))
+        except GradingError as error:
+            self.failed.emit(error.message)
+        except EvaluationCancelled:
+            self.failed.emit("Yeniden puanlama durduruldu. Yarım kalan kâğıtlar sonraki açılışta puanlanır.")
+        except Exception:  # noqa: BLE001 — arayüze ham hata gösterilmez, loga yazılır
+            logger.exception("Yeniden puanlama başarısız")
+            self.failed.emit("Yeniden puanlama sırasında beklenmeyen bir hata oluştu.")
 
 
 class ResultsPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        layout = QVBoxLayout(self)
+        content = QWidget()
+        layout = QVBoxLayout(content)
         layout.addLayout(self._build_toolbar())
         layout.addLayout(self._build_cards())
         self.info_label = QLabel()
         self.info_label.setObjectName("subtitle")
+        self.info_label.setWordWrap(True)
         layout.addWidget(self.info_label)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_students_tab(), "Öğrenciler")
         self.tabs.addTab(self._build_questions_tab(), "Soru Analizi")
+        self.code_tab = CodeAnalysisTab()
+        self.tabs.addTab(self.code_tab, "Kod Analizi")
         layout.addWidget(self.tabs, stretch=1)
+        # Yüksek DPI'da tüm sonuç içeriği kaydırılarak erişilebilir kalır.
+        self.content_scroll = self._scrollable(content)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self.content_scroll)
         self.exam_titles: dict[int, str] = {}
+        self.regrade_runner = RegradeRunner(self)
+        self.regrade_runner.succeeded.connect(self.on_regrade_done)
+        self.regrade_runner.failed.connect(self.on_regrade_failed)
+        self.regrading = False
         self.show_empty()
 
     # ------------------------------------------------------------------
@@ -177,7 +166,8 @@ class ResultsPage(QWidget):
         self.median_card = SummaryCard("Medyan")
         self.highest_card = SummaryCard("En yüksek")
         self.lowest_card = SummaryCard("En düşük")
-        self.attendance_card = SummaryCard("Katılım")
+        self.attendance_card = SummaryCard("Katılım (rapor listesi)")
+        self.attendance_card.setToolTip("Gönderen öğrenci / rapor kapsamındaki öğrenci sayısı")
         for card in (self.average_card, self.median_card, self.highest_card,
                      self.lowest_card, self.attendance_card):
             row.addWidget(card)
@@ -276,15 +266,17 @@ class ResultsPage(QWidget):
             summary = results.exam_summary(exam_id)
             rows = results.student_results(exam_id)
             stats = results.question_stats(exam_id)
+            has_code = self.code_tab.load(exam_id)
         except ResultsError as error:
             QMessageBox.warning(self, "Sonuçlar", error.message)
             self.show_empty()
             return
-        self.regrade_button.setEnabled(True)
+        self.regrade_button.setEnabled(not self.regrading)
         self.export_button.setEnabled(True)
-        self.show_summary(summary)
+        self.show_summary(summary, has_code)
         self.show_students(rows)
         self.show_questions(stats)
+        self.show_code_tab(has_code)
 
     def show_empty(self) -> None:
         self.regrade_button.setEnabled(False)
@@ -295,10 +287,18 @@ class ResultsPage(QWidget):
         self.info_label.setText("Henüz başlatılmış bir sınav yok.")
         self.student_model.setRowCount(0)
         self.question_model.setRowCount(0)
+        self.code_tab.load(None)
+        self.show_code_tab(False)
         self.rate_chart.set_bars([])
         self.option_chart.set_bars([])
 
-    def show_summary(self, summary: ExamSummary) -> None:
+    def show_code_tab(self, has_code: bool) -> None:
+        """Sınavda kod sorusu yoksa "Kod Analizi" sekmesi pasif olur."""
+        self.tabs.setTabEnabled(CODE_TAB_INDEX, has_code)
+        if not has_code and self.tabs.currentIndex() == CODE_TAB_INDEX:
+            self.tabs.setCurrentIndex(0)
+
+    def show_summary(self, summary: ExamSummary, has_code: bool = False) -> None:
         def points(value: float | None) -> str:
             return "—" if value is None else format_points(round(value, 2))
 
@@ -309,9 +309,14 @@ class ResultsPage(QWidget):
         self.attendance_card.set_value(f"{summary.participant_count} / {summary.expected_count}")
 
         parts = [f"Tam puan: {format_points(summary.max_score)}",
-                 f"Standart sapma: {points(summary.std_dev)}"]
+                 f"Standart sapma: {points(summary.std_dev)}",
+                 f"Güncel sınıf mevcudu: {summary.current_class_count}"]
         waiting = summary.participant_count - summary.graded_count
-        if waiting:
+        if self.regrading:
+            parts.append("Yeniden puanlanıyor…")
+        elif waiting and has_code:
+            parts.append(f"Kod değerlendirmesi sürüyor ({waiting} kâğıt)… birkaç saniye sonra Yenile'ye basın")
+        elif waiting:
             parts.append(f"{waiting} kâğıt puanlanıyor — birkaç saniye sonra Yenile'ye basın")
         self.info_label.setText("   •   ".join(parts))
 
@@ -331,6 +336,9 @@ class ResultsPage(QWidget):
         def count(value: int) -> QStandardItem:
             return make_item(str(value) if attended else "—", value if attended else -1, align_right=True)
 
+        has_code_result = row.code_total is not None
+        code_ratio = row.code_passed / row.code_total if has_code_result and row.code_total else -1.0
+
         items = [
             make_item(row.student_no),
             make_item(row.full_name),
@@ -339,6 +347,8 @@ class ResultsPage(QWidget):
             count(row.correct),
             count(row.wrong),
             count(row.blank),
+            make_item(f"{row.code_passed}/{row.code_total}" if has_code_result else "—", code_ratio,
+                      align_right=True),
             make_item(format_local_time(row.submitted_at),
                       row.submitted_at.timestamp() if row.submitted_at else 0),
             make_item(("Evet" if row.auto_submitted else "Hayır") if row.submitted_at else "—"),
@@ -420,25 +430,34 @@ class ResultsPage(QWidget):
 
     def regrade(self) -> None:
         exam_id = self.current_exam_id()
-        if exam_id is None:
+        if exam_id is None or self.regrading:
             return
-        answer = QMessageBox.question(
+        confirmed = ask_yes_no(
             self, "Yeniden puanla",
             "Gönderilmiş tüm kâğıtlar cevap anahtarına göre yeniden puanlanacak.\n"
-            "Elle verdiğiniz puanlar korunur. Devam edilsin mi?",
+            "Elle verdiğiniz puanlar korunur. Kod soruları varsa bu birkaç dakika sürebilir;\n"
+            "bu sırada diğer ekranları kullanabilirsiniz. Devam edilsin mi?",
         )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not confirmed:
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            count = grading.regrade_exam(exam_id)
-        except GradingError as error:
-            QMessageBox.warning(self, "Yeniden puanla", error.message)
-            return
-        finally:
-            QApplication.restoreOverrideCursor()
+        self.regrading = True
+        self.regrade_button.setEnabled(False)
+        self.regrade_button.setText("Yeniden puanlanıyor…")
+        self.info_label.setText("Yeniden puanlanıyor… bitince sonuçlar otomatik yenilenir.")
+        self.regrade_runner.start(exam_id)
+
+    def _finish_regrade(self) -> None:
+        self.regrading = False
+        self.regrade_button.setText("Yeniden puanla")
         self.load_results()
+
+    def on_regrade_done(self, count: int) -> None:
+        self._finish_regrade()
         QMessageBox.information(self, "Yeniden puanla", f"{count} kâğıt yeniden puanlandı.")
+
+    def on_regrade_failed(self, message: str) -> None:
+        self._finish_regrade()
+        QMessageBox.warning(self, "Yeniden puanla", message)
 
     def export_excel(self) -> None:
         exam_id = self.current_exam_id()
