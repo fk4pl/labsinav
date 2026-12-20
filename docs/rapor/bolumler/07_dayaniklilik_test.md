@@ -8,7 +8,7 @@ Sınav başladığında pencere tam ekrana geçer ve sınav bitene kadar kapatma
 
 ## IV. Test ve Değerlendirme
 
-Güncel sürümde pytest ile 646 otomatik test başarıyla tamamlanmıştır (85,32 saniye). Testler arasında soru bankası, sınav oturumu, WebSocket iletişimi, C derleyicisi, süre ve bellek sınırları, karmaşıklık sınıflandırması, kod puanlama ve rapor ekranlarına ilişkin senaryolar bulunmaktadır. Kod raporunda gizli testlerin yalnızca eğitmen tarafından görülebilmesi, soru bazında sınıf istatistikleri, seçilen boyutta öğrenci karşılaştırması ve Excel kod sayfalarının oluşturulması da otomatik testlerle doğrulanmıştır.
+Güncel sürümde pytest ile 785 otomatik test başarıyla tamamlanmıştır (187,74 sn). Testler arasında soru bankası, sınav oturumu, WebSocket iletişimi, C derleyicisi, süre ve bellek sınırları, karmaşıklık sınıflandırması, kod puanlama ve rapor ekranlarına ilişkin senaryolar bulunmaktadır. Kod raporunda gizli testlerin yalnızca eğitmen tarafından görülebilmesi, soru bazında sınıf istatistikleri, seçilen boyutta öğrenci karşılaştırması ve Excel kod sayfalarının oluşturulması da otomatik testlerle doğrulanmıştır.
 
 Ayrıca dört dakikalık daha uzun bir yük testi yapılmıştır. Bu koşuda 40 öğrenci, 3142 cevap kaydı, 532 test isteği ve 22 karmaşıklık isteği bulunur. Test yanıtı ortalama 248 ms, en uzun ölçüm bekleme süresi 2,7 sn ve sınav sonrası 40 kâğıdın puanlanması 82 sn olarak kaydedilmiştir. Bu koşuda gizli test bilgisi sızıntısı ve beklenmeyen öğrenci hatası gözlenmemiştir. Hatalı programlarla yapılan denemelerde eksik noktalı virgül ve yasak system çağrısı derleme aşamasında reddedilmiş, sonsuz döngü 2007 ms'de sonlandırılmış, aşırı bellek ayırma bellek sınırı, NULL işaretçiye yazma ise çalışma hatası olarak raporlanmıştır.
 
