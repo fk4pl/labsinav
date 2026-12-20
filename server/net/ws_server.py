@@ -562,6 +562,14 @@ async def handle_login(server: WsServer, client: ClientState, envelope: Envelope
             ErrorCode.NOT_STUDENT, "Bu uygulamaya yalnızca öğrenciler giriş yapabilir.", envelope.id
         )
         return
+    if not user.is_active:
+        await server.log(
+            Event.LOGIN_FAILED, username=user.username, ip=client.ip, detail="Pasif hesapla giriş denemesi",
+        )
+        await client.send_error(
+            ErrorCode.ACCOUNT_INACTIVE, "Hesabınız pasif, eğitmene başvurun.", envelope.id
+        )
+        return
 
     class_name = user.school_class.name if user.school_class else None
     student = ConnectedStudent(

@@ -72,6 +72,7 @@ def get_engine() -> Engine:
 ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("answers", "is_manual", "BOOLEAN NOT NULL DEFAULT 0"),
     ("code_results", "tests_json", "TEXT"),
+    ("users", "is_active", "BOOLEAN NOT NULL DEFAULT 1"),
 ]
 
 

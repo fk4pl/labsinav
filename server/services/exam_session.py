@@ -210,7 +210,7 @@ def find_active_exam_for_student(student_id: int, now: datetime) -> int | None:
     """
     with get_session() as session:
         student = session.get(User, student_id)
-        if student is None or student.class_id is None:
+        if student is None or student.class_id is None or not student.is_active:
             return None
         exam = session.scalar(
             select(Exam).where(
@@ -253,6 +253,8 @@ def join_exam_for_connection(
         student = session.get(User, student_id)
         if student is None or student.username != username:
             raise ExamSessionError(ErrorCode.NOT_AUTHENTICATED, "Hesap değişti; tekrar giriş yapın.")
+        if not student.is_active:  # giriş yaptıktan sonra eğitmen pasifleştirdi
+            raise ExamSessionError(ErrorCode.NOT_AUTHENTICATED, "Hesabınız pasif, eğitmene başvurun.")
         exam = _load_exam_for_student(session, exam_id, student_id, now)
         submission = _get_or_create_submission(session, exam_id, student_id, ip, now)
         _check_not_submitted(submission)

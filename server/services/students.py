@@ -41,6 +41,7 @@ class StudentRow:
     student_no: str
     full_name: str
     class_id: int | None
+    is_active: bool = True
 
 
 # ---------------------------------------------------------------------------
@@ -196,6 +197,18 @@ def reset_password(student_id: int) -> None:
         _get_student(session, student_id).password_hash = password_hash
 
 
+def set_active(student_id: int, active: bool) -> None:
+    """Öğrenciyi pasifleştirir / etkinleştirir. Devam eden sınavı olan öğrenci pasifleştirilemez.
+
+    Pasif öğrenci giriş yapamaz; geçmiş sınavları, cevapları ve notları silinmez.
+    """
+    with write_session() as session:
+        user = _get_student(session, student_id)
+        if not active:
+            _check_no_active_submission(session, student_id)
+        user.is_active = active
+
+
 def move_students(student_ids: list[int], class_id: int) -> None:
     with write_session() as session:
         get_class(session, class_id)
@@ -234,4 +247,5 @@ def _place_of(user: User) -> str:
 
 
 def _to_row(user: User) -> StudentRow:
-    return StudentRow(id=user.id, student_no=user.username, full_name=user.full_name, class_id=user.class_id)
+    return StudentRow(id=user.id, student_no=user.username, full_name=user.full_name,
+                      class_id=user.class_id, is_active=user.is_active)

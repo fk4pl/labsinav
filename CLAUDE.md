@@ -79,6 +79,7 @@ Her mesaj bir JSON zarfıdır:
 | `ping` | `{}` | Bağlantı canlılığı, 10 sn'de bir |
 | `run_code` | `{exam_id, question_id, code}` | FİNAL: derle + tüm testleri çalıştır (karmaşıklık yok). Kodu kaydetmez; kayıt `save_answer` ile. Loglanmaz |
 | `measure_code` | `{exam_id, question_id, code}` | FİNAL: derle + karmaşıklığı ölç (yavaş, test çalıştırmaz). Loglanmaz |
+| `change_password` | `{old_password, new_password}` | Öğrenci kendi şifresini değiştirir; aktif sınav varken reddedilir |
 
 Sunucu → İstemci:
 | type | payload |
@@ -91,6 +92,7 @@ Sunucu → İstemci:
 | `exam_end` | `{exam_id, reason: "time_up" \| "instructor_stopped"}` |
 | `exam_update` | `{exam_id, ends_at, server_now}` — eğitmen süre ekledi; istemci geri sayımı yeni `ends_at`'e göre günceller |
 | `pong` | `{server_now}` |
+| `change_password_ok` | `{}` |
 | `run_result` | `{question_id, compiled, compile_output, tests: [TestResultForStudent], passed, total}` — gizli testte `input`/`expected_output`/`actual_output`/`time_ms` daima null, `message` duruma göre sabit metin (çıkış kodu yazılmaz) |
 | `measure_result` | `{question_id, compiled, compile_output, time_complexity, space_complexity, expected_time, expected_space, time_fit, space_fit, points: [{n, time_ms, memory_kb, status}], note}` |
 
@@ -101,6 +103,7 @@ sadece gizli olmayan testleri taşır.
 `error.code` değerleri: `BAD_REQUEST`, `UNKNOWN_TYPE`, `INVALID_CREDENTIALS`, `NOT_STUDENT`,
 `NOT_AUTHENTICATED`, `TIME_UP`, `ALREADY_SUBMITTED` (sınav zaten gönderilmiş),
 `EXAM_NOT_ACTIVE` (sınav yok / başlamadı / bu öğrenciye ait değil), `INTERNAL`,
+`ACCOUNT_INACTIVE` (öğrenci hesabı pasif), `PASSWORD_REJECTED` (şifre değiştirilemedi),
 `RUN_BUSY` (önceki `run_code`/`measure_code` bitmedi veya bekleme süresi dolmadı), `COMPILER_MISSING`
 (sunucuda gcc yok), `MEASURE_DISABLED` (öğrenci karmaşıklık ölçümü kapalı).
 `focus_lost` mesajına cevap dönmez (sadece loglanır).
@@ -119,7 +122,8 @@ Kritik kurallar:
 
 ```
 classes(id, name)
-users(id, username UNIQUE, full_name, password_hash, role['instructor'|'student'], class_id NULL)
+users(id, username UNIQUE, full_name, password_hash, role['instructor'|'student'], class_id NULL,
+      is_active DEFAULT 1)                                  -- pasif öğrenci giriş yapamaz
 categories(id, name UNIQUE)
 questions(id, type['mcq'|'classic'|'code'], text, category_id, default_points, created_at, updated_at)
 question_options(id, question_id, text, is_correct, order_index)

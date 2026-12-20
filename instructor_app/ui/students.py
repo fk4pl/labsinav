@@ -9,7 +9,7 @@ ve gelen Türkçe hata mesajını gösterir.
 from functools import partial
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QShowEvent
+from PySide6.QtGui import QBrush, QColor, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
@@ -36,6 +36,7 @@ from server.services.students import StudentAdminError, StudentRow
 from shared.theme import ask_yes_no
 
 FILE_FILTER = "Öğrenci listesi (*.xlsx *.csv);;Excel (*.xlsx);;CSV (*.csv)"
+INACTIVE_COLOR = QColor("#8a8f98")  # pasif öğrencinin satırı gri yazılır
 
 
 class StudentsPage(QWidget):
@@ -74,15 +75,16 @@ class StudentsPage(QWidget):
 
         self.students_title = QLabel()
         self.students_title.setObjectName("title")
-        self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Öğrenci No", "Ad Soyad"])
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Öğrenci No", "Ad Soyad", "Durum"])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setItemDelegate(PaddedDelegate(self.table))
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._update_buttons)
         self.table.itemDoubleClicked.connect(self._edit_student)
 
@@ -92,6 +94,8 @@ class StudentsPage(QWidget):
         self.edit_student_button.clicked.connect(self._edit_student)
         self.reset_password_button = make_button("Şifre sıfırla", "secondary")
         self.reset_password_button.clicked.connect(self._reset_password)
+        self.active_button = make_button("Pasifleştir", "secondary")
+        self.active_button.clicked.connect(self._toggle_active)
         self.move_button = make_button("Sınıfa taşı", "secondary")
         self.move_button.clicked.connect(self._move_students)
         self.import_button = make_button("Excel/CSV'den içe aktar")
@@ -101,7 +105,7 @@ class StudentsPage(QWidget):
 
         student_buttons = QHBoxLayout()
         for button in (self.add_student_button, self.edit_student_button,
-                       self.reset_password_button, self.move_button):
+                       self.reset_password_button, self.active_button, self.move_button):
             student_buttons.addWidget(button)
         student_buttons.addStretch()
         import_buttons = QHBoxLayout()
@@ -168,6 +172,10 @@ class StudentsPage(QWidget):
             no_item.setData(Qt.ItemDataRole.UserRole, student)
             self.table.setItem(r, 0, no_item)
             self.table.setItem(r, 1, QTableWidgetItem(student.full_name))
+            self.table.setItem(r, 2, QTableWidgetItem("Etkin" if student.is_active else "Pasif"))
+            if not student.is_active:
+                for column in range(3):
+                    self.table.item(r, column).setForeground(QBrush(INACTIVE_COLOR))
         self._update_buttons()
 
     def selected_students(self) -> list[StudentRow]:
@@ -182,6 +190,9 @@ class StudentsPage(QWidget):
         self.add_student_button.setEnabled(has_class)
         self.edit_student_button.setEnabled(selected == 1)
         self.reset_password_button.setEnabled(selected == 1)
+        self.active_button.setEnabled(selected == 1)
+        if selected == 1:
+            self.active_button.setText("Pasifleştir" if self.selected_students()[0].is_active else "Etkinleştir")
         self.move_button.setEnabled(selected > 0 and self.class_list.count() > 1)
 
     # ------------------------------------------------------------------
@@ -252,6 +263,27 @@ class StudentsPage(QWidget):
         )
         if confirmed and self._run(students.reset_password, student.id) is not None:
             QMessageBox.information(self, "Şifre sıfırlandı", f"Yeni şifre: {student.student_no}")
+
+    def _toggle_active(self) -> None:
+        """Seçili öğrenciyi pasifleştirir veya tekrar etkinleştirir."""
+        selected = self.selected_students()
+        if len(selected) != 1:
+            return
+        student = selected[0]
+        if student.is_active:
+            question = (f"{student.full_name} ({student.student_no}) pasifleştirilsin mi?\n\n"
+                        "Pasif öğrenci giriş yapamaz. Geçmiş sınavları ve notları silinmez.")
+        else:
+            question = f"{student.full_name} ({student.student_no}) tekrar etkinleştirilsin mi?"
+        title = "Pasifleştir" if student.is_active else "Etkinleştir"
+        if ask_yes_no(self, title, question) and self._run(students.set_active, student.id, not student.is_active):
+            self._reload_keeping_selection(student.id)
+
+    def _reload_keeping_selection(self, student_id: int) -> None:
+        self._load_students()
+        for r in range(self.table.rowCount()):
+            if self.table.item(r, 0).data(Qt.ItemDataRole.UserRole).id == student_id:
+                self.table.selectRow(r)
 
     def _move_students(self) -> None:
         selected = self.selected_students()

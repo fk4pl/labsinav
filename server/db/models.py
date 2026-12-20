@@ -76,6 +76,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(100))
     role: Mapped[str] = mapped_column(String(20))
     class_id: Mapped[int | None] = mapped_column(ForeignKey("classes.id"))
+    # Pasif öğrenci giriş yapamaz; geçmiş sınavları ve notları silinmez. (Eğitmen girişini etkilemez.)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
 
     school_class: Mapped[SchoolClass | None] = relationship(back_populates="students")
 

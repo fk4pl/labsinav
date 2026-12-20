@@ -62,6 +62,7 @@ class ErrorCode:
     RUN_BUSY = "RUN_BUSY"                    # önceki işlem sürüyor veya bekleme süresi dolmadı
     COMPILER_MISSING = "COMPILER_MISSING"    # sunucuda gcc bulunamadı
     MEASURE_DISABLED = "MEASURE_DISABLED"    # öğrenci karmaşıklık ölçümü kapalı
+    ACCOUNT_INACTIVE = "ACCOUNT_INACTIVE"    # öğrenci hesabı eğitmen tarafından pasifleştirildi
     PASSWORD_REJECTED = "PASSWORD_REJECTED"  # şifre değiştirilemedi (mevcut şifre hatalı / kural / aktif sınav)
 
 
