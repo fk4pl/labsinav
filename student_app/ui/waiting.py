@@ -1,7 +1,7 @@
 """Giriş sonrası bekleme ekranı. (Sahibi: C)"""
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from shared.protocol import UserInfo
 from student_app.net.client import ConnectionState
@@ -9,6 +9,8 @@ from student_app.ui.style import repolish
 
 
 class WaitingPage(QWidget):
+    change_password_requested = Signal()
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         card = QFrame()
@@ -37,10 +39,32 @@ class WaitingPage(QWidget):
         layout.addSpacing(12)
         layout.addWidget(self.connection_label)
 
+        self.password_button = QPushButton("Şifre değiştir")
+        self.password_button.setObjectName("secondary")
+        self.password_button.clicked.connect(self.change_password_requested)
+        self.buttons_row = QHBoxLayout()
+        self.buttons_row.addStretch()
+        self.buttons_row.addWidget(self.password_button)
+        self.buttons_row.addStretch()
+        self.notice_label = QLabel()
+        self.notice_label.setObjectName("success")
+        self.notice_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.notice_label.setWordWrap(True)
+        self.notice_label.hide()
+        layout.addSpacing(12)
+        layout.addLayout(self.buttons_row)
+        layout.addWidget(self.notice_label)
+
         outer = QVBoxLayout(self)
         outer.addWidget(card, alignment=Qt.AlignmentFlag.AlignCenter)
 
+    def show_notice(self, message: str) -> None:
+        """Bilgi mesajı (ör. "Şifren değiştirildi")."""
+        self.notice_label.setText(message)
+        self.notice_label.show()
+
     def show_user(self, user: UserInfo) -> None:
+        self.notice_label.hide()
         self.greeting_label.setText(f"Merhaba {user.full_name}")
         details = user.username
         if user.class_name:

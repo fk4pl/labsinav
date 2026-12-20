@@ -53,6 +53,7 @@ from student_app.net.server_clock import ServerClock
 from student_app.ui.exam_view import ExamView
 from student_app.ui.finished import FinishedPage
 from student_app.ui.login import LoginPage
+from student_app.ui.password_dialog import ChangePasswordDialog
 from student_app.ui.style import FULL_STYLESHEET
 from student_app.ui.waiting import WaitingPage
 from student_app.ui.zoom import FontZoom
@@ -123,6 +124,8 @@ class StudentWindow(QMainWindow):
         if last is not None:
             self.login_page.set_address_hint(*last)
         self.waiting_page = WaitingPage()
+        self.waiting_page.change_password_requested.connect(self._open_password_dialog)
+        self._password_dialog: ChangePasswordDialog | None = None
         self.exam_view = ExamView(backend.clock, backup_dir)
         self.exam_view._allow_expiry_fallback = isinstance(backend, ServerClient)
         self.finished_page = FinishedPage()
@@ -158,6 +161,8 @@ class StudentWindow(QMainWindow):
         b.run_result_received.connect(self.exam_view.on_run_result)
         b.measure_result_received.connect(self.exam_view.on_measure_result)
         b.code_error_received.connect(self._on_code_error)
+        b.password_changed.connect(self._on_password_changed)
+        b.password_change_failed.connect(self._on_password_change_failed)
         b.run_timed_out.connect(partial(self.exam_view.on_code_timeout, MsgType.RUN_CODE))
         b.measure_timed_out.connect(partial(self.exam_view.on_code_timeout, MsgType.MEASURE_CODE))
 
@@ -260,8 +265,42 @@ class StudentWindow(QMainWindow):
         if self.pages.currentWidget() is self.login_page:
             self.pages.setCurrentWidget(self.waiting_page)
 
+    # ------------------------------------------------------------------
+    # Şifre değiştirme (bekleme ekranından)
+    # ------------------------------------------------------------------
+
+    def _open_password_dialog(self) -> None:
+        dialog = ChangePasswordDialog(self)
+        dialog.change_requested.connect(self._on_password_change_requested)
+        dialog.finished.connect(self._on_password_dialog_closed)
+        self._password_dialog = dialog
+        dialog.open()
+
+    def _on_password_change_requested(self, old_password: str, new_password: str) -> None:
+        if not self.backend.change_password(old_password, new_password) and self._password_dialog:
+            self._password_dialog.show_error("Sunucu bağlantısı yok. Bağlantı gelince tekrar deneyin.")
+
+    def _on_password_changed(self) -> None:
+        self._close_password_dialog()
+        self.waiting_page.show_notice("Şifren değiştirildi. Sonraki girişte yeni şifreni kullan.")
+
+    def _on_password_change_failed(self, message: str) -> None:
+        if self._password_dialog is not None:
+            self._password_dialog.show_error(message)
+
+    def _close_password_dialog(self) -> None:
+        """Pencere açıksa kapatır (şifre değişti, sınav başladı veya bağlantı gitti)."""
+        if self._password_dialog is not None:
+            self._password_dialog.reject()
+
+    def _on_password_dialog_closed(self, _result: int) -> None:
+        if self._password_dialog is not None:
+            self._password_dialog.deleteLater()
+            self._password_dialog = None
+
     def _back_to_login(self, reason: str) -> None:
         """Bağlantı koptu ve tekrar denenmeyecek: öğrenci yeniden giriş yapmalı."""
+        self._close_password_dialog()
         self.login_page.set_busy(False)
         self.login_page.reset_password()
         if self.pages.currentWidget() is self.exam_view:
@@ -276,6 +315,7 @@ class StudentWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_exam_started(self, start: ExamStart) -> None:
+        self._close_password_dialog()
         # Aynı exam_start iki kez gelebilir (yeniden bağlanma): ExamView bunu kendisi ayırt eder.
         identity = ("demo" if isinstance(self.backend, DemoBackend) else
                     self.backend.exam_identity or "unknown:" + uuid.uuid4().hex)

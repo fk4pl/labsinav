@@ -91,6 +91,8 @@ class DemoBackend(QObject):
     run_timed_out = Signal(int)
     measure_timed_out = Signal(int)
     code_error_received = Signal(str, int, str, str)
+    password_changed = Signal()
+    password_change_failed = Signal(str)
 
     def __init__(self, minutes: float, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -129,6 +131,11 @@ class DemoBackend(QObject):
             reply = SubmitOk(submitted_at=self.clock.now())
             QTimer.singleShot(FAKE_SAVE_DELAY_MS, self, partial(self.submit_confirmed.emit, reply))
         return "demo"
+
+    def change_password(self, old_password: str, new_password: str) -> bool:
+        """Demo'da şifre saklanmaz; değişmiş gibi davranılır."""
+        QTimer.singleShot(FAKE_SAVE_DELAY_MS, self, self.password_changed.emit)
+        return True
 
     def run_code(self, exam_id: int, question_id: int, code: str) -> bool:
         """Sahte derleme: kodda "HATA" varsa derleme hatası, yoksa 1,5 sn sonra "3/4 geçti"."""

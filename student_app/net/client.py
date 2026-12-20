@@ -25,6 +25,8 @@ from PySide6.QtWebSockets import QWebSocket
 
 from shared import config
 from shared.protocol import (
+    ChangePasswordOk,
+    ChangePasswordRequest,
     Envelope,
     ErrorPayload,
     ExamStart,
@@ -85,6 +87,8 @@ class ServerClient(QObject):
     connection_error = Signal(str)        # ilk bağlantı kurulamadı (giriş ekranında gösterilir)
     connection_lost = Signal(str)         # koptu ve tekrar denenmeyecek (sebep, Türkçe)
     session_replaced = Signal()           # aynı hesapla başka yerden giriş yapıldı
+    password_changed = Signal()           # şifre değişti
+    password_change_failed = Signal(str)  # şifre değişmedi (Türkçe sebep)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -101,6 +105,7 @@ class ServerClient(QObject):
         self._pending: dict[str, str] = {}  # mesaj id -> istek tipi (cevabı eşleştirmek için)
         self._code_timers: dict[str, QTimer] = {}  # run/measure isteği id -> zaman aşımı sayacı
         self._code_questions: dict[str, int] = {}   # run/measure isteği id -> soru id
+        self._new_passwords: dict[str, str] = {}    # change_password isteği id -> yeni şifre
         self._last_received = time.monotonic()
 
         self._socket = QWebSocket()
@@ -159,6 +164,15 @@ class ServerClient(QObject):
         self._socket.sendTextMessage(encode(msg_type, payload, msg_id))
         return msg_id
 
+    def change_password(self, old_password: str, new_password: str) -> bool:
+        """Şifre değiştirme isteği. Bağlı değilse False. Sonuç: password_changed / password_change_failed."""
+        payload = ChangePasswordRequest(old_password=old_password, new_password=new_password)
+        msg_id = self.request(MsgType.CHANGE_PASSWORD, payload)
+        if msg_id is None:
+            return False
+        self._new_passwords[msg_id] = new_password
+        return True
+
     def run_code(self, exam_id: int, question_id: int, code: str) -> bool:
         """Derle + testleri çalıştır. Sonuç: run_result_received, hata: code_error_received,
         RUN_CLIENT_TIMEOUT_SEC içinde cevap gelmezse run_timed_out. Bağlı değilse False."""
@@ -209,6 +223,7 @@ class ServerClient(QObject):
 
     def _clear_pending(self) -> None:
         self._pending.clear()
+        self._new_passwords.clear()
         for msg_id in list(self._code_timers):
             self._drop_code_timer(msg_id)
 
@@ -356,6 +371,8 @@ class ServerClient(QObject):
 
         if isinstance(payload, LoginOk):
             self._on_login_ok(payload)
+        elif isinstance(payload, ChangePasswordOk):
+            self._on_password_changed(envelope.id or "")
         elif isinstance(payload, ErrorPayload):
             self._on_error_message(payload, request_type)
         elif isinstance(payload, (RunResult, MeasureResult)):
@@ -380,7 +397,19 @@ class ServerClient(QObject):
         self.logged_in.emit(payload.user)
         self.connection_changed.emit(ConnectionState.CONNECTED)
 
+    def _on_password_changed(self, msg_id: str) -> None:
+        new_password = self._new_passwords.pop(msg_id, None)
+        if new_password is None:
+            return  # beklenmeyen cevap
+        # Bağlantı koparsa otomatik yeniden giriş yeni şifreyle yapılsın.
+        if self._credentials is not None:
+            self._credentials = LoginRequest(username=self._credentials.username, password=new_password)
+        self.password_changed.emit()
+
     def _on_error_message(self, payload: ErrorPayload, request_type: str) -> None:
+        if request_type == MsgType.CHANGE_PASSWORD:
+            self.password_change_failed.emit(payload.message)
+            return
         if request_type != MsgType.LOGIN:
             self.error_received.emit(payload.code, payload.message, request_type)
             return

@@ -39,11 +39,13 @@ from evaluator.compiler import CompilerMissingError
 from evaluator.runner import EvaluationCancelled
 from server.db.models import utcnow
 from server.services import code_eval, exam_session, grading
-from server.services.auth import authenticate
+from server.services.auth import PasswordChangeError, authenticate, change_password
 from server.services.event_log import Event, log_event
 from server.services.exam_session import ExamSessionError, FinishedExam
 from shared import config
 from shared.protocol import (
+    ChangePasswordOk,
+    ChangePasswordRequest,
     Envelope,
     ErrorCode,
     ExamEnd,
@@ -710,6 +712,26 @@ async def _reject(
     await client.send_error(exc.code, exc.message, envelope.id)
 
 
+async def handle_change_password(server: WsServer, client: ClientState, envelope: Envelope) -> None:
+    """Öğrenci kendi şifresini değiştirir. Aktif (gönderilmemiş) sınavı varken yapılamaz."""
+    request = parse_payload(envelope)
+    assert isinstance(request, ChangePasswordRequest) and client.student is not None
+    user_id = client.student.user_id
+    exam_id = await asyncio.to_thread(exam_session.find_active_exam_for_student, user_id, server.clock())
+    if exam_id is not None:
+        await client.send_error(
+            ErrorCode.PASSWORD_REJECTED, "Sınav sırasında şifre değiştirilemez.", envelope.id
+        )
+        return
+    try:
+        # bcrypt yavaştır; ayrı thread'de çalıştır ki diğer öğrenciler beklemesin.
+        await asyncio.to_thread(change_password, user_id, request.old_password, request.new_password)
+    except PasswordChangeError as exc:
+        await client.send_error(ErrorCode.PASSWORD_REJECTED, exc.message, envelope.id)
+        return
+    await client.send(encode(MsgType.CHANGE_PASSWORD_OK, ChangePasswordOk(), envelope.id))
+
+
 async def handle_ping(server: WsServer, client: ClientState, envelope: Envelope) -> None:
     await client.send(encode(MsgType.PONG, Pong(server_now=server.clock()), envelope.id))
 
@@ -723,6 +745,7 @@ HANDLERS: dict[str, Handler] = {
     MsgType.PING: handle_ping,
     MsgType.RUN_CODE: handle_run_code,
     MsgType.MEASURE_CODE: handle_measure_code,
+    MsgType.CHANGE_PASSWORD: handle_change_password,
 }
 
 # Giriş yapmadan gönderilebilen mesaj tipleri.

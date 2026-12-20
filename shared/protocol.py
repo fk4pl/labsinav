@@ -32,6 +32,7 @@ class MsgType:
     PING = "ping"
     RUN_CODE = "run_code"          # derle + testleri çalıştır (karmaşıklık yok)
     MEASURE_CODE = "measure_code"  # derle + karmaşıklığı ölç (yavaş)
+    CHANGE_PASSWORD = "change_password"  # öğrenci kendi şifresini değiştirir (sınav yokken)
     # Sunucu -> İstemci
     RUN_RESULT = "run_result"
     MEASURE_RESULT = "measure_result"
@@ -43,6 +44,7 @@ class MsgType:
     EXAM_END = "exam_end"
     EXAM_UPDATE = "exam_update"  # sınav süresi değişti (eğitmen süre ekledi)
     PONG = "pong"
+    CHANGE_PASSWORD_OK = "change_password_ok"
 
 
 class ErrorCode:
@@ -60,6 +62,7 @@ class ErrorCode:
     RUN_BUSY = "RUN_BUSY"                    # önceki işlem sürüyor veya bekleme süresi dolmadı
     COMPILER_MISSING = "COMPILER_MISSING"    # sunucuda gcc bulunamadı
     MEASURE_DISABLED = "MEASURE_DISABLED"    # öğrenci karmaşıklık ölçümü kapalı
+    PASSWORD_REJECTED = "PASSWORD_REJECTED"  # şifre değiştirilemedi (mevcut şifre hatalı / kural / aktif sınav)
 
 
 class ProtocolError(Exception):
@@ -122,6 +125,11 @@ class MeasureCodeRequest(_Model):
     exam_id: int
     question_id: int
     code: str = Field(max_length=100_000)
+
+
+class ChangePasswordRequest(_Model):
+    old_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +222,10 @@ class ExamUpdate(_Model):
     exam_id: int
     ends_at: datetime
     server_now: datetime
+
+
+class ChangePasswordOk(_Model):
+    pass
 
 
 class Pong(_Model):
@@ -309,6 +321,8 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     MsgType.EXAM_END: ExamEnd,
     MsgType.EXAM_UPDATE: ExamUpdate,
     MsgType.PONG: Pong,
+    MsgType.CHANGE_PASSWORD: ChangePasswordRequest,
+    MsgType.CHANGE_PASSWORD_OK: ChangePasswordOk,
 }
 
 
