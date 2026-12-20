@@ -104,10 +104,14 @@ class StudentsPage(QWidget):
         self.template_button.clicked.connect(self._save_template)
 
         student_buttons = QHBoxLayout()
-        for button in (self.add_student_button, self.edit_student_button,
-                       self.reset_password_button, self.active_button, self.move_button):
+        for button in (self.add_student_button, self.edit_student_button, self.move_button):
             student_buttons.addWidget(button)
         student_buttons.addStretch()
+        # Hesap işlemleri ayrı satırda: tek satıra sığmayınca pencere küçük ekrana sığmıyordu.
+        account_buttons = QHBoxLayout()
+        account_buttons.addWidget(self.reset_password_button)
+        account_buttons.addWidget(self.active_button)
+        account_buttons.addStretch()
         import_buttons = QHBoxLayout()
         import_buttons.addWidget(self.template_button)
         import_buttons.addWidget(self.import_button)
@@ -117,6 +121,7 @@ class StudentsPage(QWidget):
         right.addWidget(self.students_title)
         right.addWidget(self.table, stretch=1)
         right.addLayout(student_buttons)
+        right.addLayout(account_buttons)
         right.addLayout(import_buttons)
 
         layout = QHBoxLayout(self)
