@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QMessageBox,
     QTableWidget,
@@ -29,7 +30,7 @@ from server.db.models import User
 from server.net.ws_server import WsServer
 from server.services import code_eval, exam_admin
 from server.services.exam_admin import STATUS_LABELS, ExamAdminError, ExamRow
-from server.services.exam_session import ExamSessionError
+from server.services.exam_session import MAX_REOPEN_MINUTES, ExamSessionError
 from shared.theme import MUTED, PRIMARY, SUCCESS, ask_yes_no
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,11 @@ class ExamBuilderPage(QWidget):
         self.duplicate_button = make_button("Çoğalt", "secondary")
         self.delete_button = make_button("Sil", "danger")
         self.start_button = make_button("▶ Başlat")
+        self.reopen_button = make_button("Yeniden aç (ek süre)", "secondary")
+        self.reopen_button.setToolTip(
+            "Bitmiş sınavı ek süreyle açar (bitişten en fazla 60 dk sonra). Otomatik gönderilen kâğıtlar "
+            "açılır; öğrencinin kendi gönderdiği kâğıtlar gönderilmiş kalır."
+        )
         self.count_label = QLabel()
         self.count_label.setObjectName("subtitle")
 
@@ -88,12 +94,14 @@ class ExamBuilderPage(QWidget):
         self.duplicate_button.clicked.connect(self._duplicate)
         self.delete_button.clicked.connect(self._delete)
         self.start_button.clicked.connect(self._start)
+        self.reopen_button.clicked.connect(self._reopen)
 
         row = QHBoxLayout()
         for button in (self.new_button, self.open_button, self.duplicate_button, self.delete_button):
             row.addWidget(button)
         row.addStretch()
         row.addWidget(self.count_label)
+        row.addWidget(self.reopen_button)
         row.addWidget(self.start_button)
         return row
 
@@ -155,6 +163,7 @@ class ExamBuilderPage(QWidget):
         self.duplicate_button.setEnabled(row is not None)
         self.delete_button.setEnabled(is_draft)
         self.start_button.setEnabled(is_draft)
+        self.reopen_button.setEnabled(row is not None and row.status == "finished")
 
     # --- İşlemler ---
 
@@ -226,6 +235,36 @@ class ExamBuilderPage(QWidget):
             return
         self.reload(select_id=row.id)
         self.exam_started.emit(row.id)
+
+    def _reopen(self) -> None:
+        """Bitmiş sınavı ek süreyle yeniden açar. Kurallar sunucudadır (exam_session.reopen_exam)."""
+        row = self._selected()
+        if row is None or row.status != "finished":
+            return
+        minutes, ok = QInputDialog.getInt(
+            self, "Sınavı yeniden aç",
+            f"{row.title}\n\nKaç dakika ek süre verilsin? (1–{MAX_REOPEN_MINUTES})\n"
+            "Otomatik gönderilen kâğıtlar cevaplarıyla açılır; kendisi gönderen öğrenciler etkilenmez.",
+            10, 1, MAX_REOPEN_MINUTES,
+        )
+        if not ok:
+            return
+        try:
+            self.server.reopen_exam(row.id, minutes)
+        except ExamSessionError as error:
+            QMessageBox.warning(self, "Sınav yeniden açılamadı", error.message)
+            self.reload(select_id=row.id)
+            return
+        except Exception:
+            logger.exception("Sınav yeniden açılırken beklenmeyen hata")
+            QMessageBox.critical(
+                self, "Sınav yeniden açılamadı",
+                "Beklenmeyen bir hata oluştu. Sınavın durumunu listeden kontrol edin.",
+            )
+            self.reload()
+            return
+        self.reload(select_id=row.id)
+        self.exam_started.emit(row.id)  # Canlı Panel'e geçilir
 
     def _confirm_start(self, row: ExamRow) -> bool:
         class_size = next(

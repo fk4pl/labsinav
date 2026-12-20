@@ -74,6 +74,7 @@ ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("code_results", "tests_json", "TEXT"),
     ("users", "is_active", "BOOLEAN NOT NULL DEFAULT 1"),
     ("classes", "join_code", "VARCHAR(8)"),
+    ("exams", "reopened_at", "DATETIME"),
 ]
 
 # SQLite ALTER TABLE ADD COLUMN ile UNIQUE sütun eklenemez; benzersizlik indeksle sağlanır.

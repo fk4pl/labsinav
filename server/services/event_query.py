@@ -25,6 +25,7 @@ EVENT_LABELS = {
     Event.EXAM_STARTED: "Sınav başladı",
     Event.EXAM_STOPPED: "Sınav durduruldu",
     Event.EXAM_EXTENDED: "Süre eklendi",
+    Event.EXAM_REOPENED: "Sınav yeniden açıldı",
     Event.SUBMITTED: "Gönderdi",
     Event.AUTO_SUBMITTED: "Otomatik gönderildi",
     Event.REJECTED_LATE: "Geç istek reddedildi",

@@ -200,6 +200,8 @@ class Exam(Base):
     status: Mapped[str] = mapped_column(String(20), default="draft")
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     ends_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Bitmiş sınav yeniden açıldıysa zamanı. Doluysa sınava sadece kâğıdı olan öğrenciler girebilir.
+    reopened_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     weight_tests: Mapped[float] = mapped_column(Float, default=0.7)
     weight_complexity: Mapped[float] = mapped_column(Float, default=0.3)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))

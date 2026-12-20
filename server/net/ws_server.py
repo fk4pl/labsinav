@@ -231,6 +231,10 @@ class WsServer:
         """Süre ekler, öğrencilere exam_update yollar. Yeni bitiş saatini döner."""
         return self._call_in_loop(self._extend_exam(exam_id, minutes))
 
+    def reopen_exam(self, exam_id: int, minutes: int) -> datetime:
+        """Bitmiş sınavı ek süreyle yeniden açar, kâğıdı olan bağlı öğrencilere exam_start yollar."""
+        return self._call_in_loop(self._reopen_exam(exam_id, minutes))
+
     def stop_exam(self, exam_id: int) -> None:
         """Sınavı erken bitirir; gönderilmemiş cevaplar otomatik gönderilir."""
         self._call_in_loop(self._stop_exam(exam_id))
@@ -406,6 +410,17 @@ class WsServer:
         for client in self._clients_in_class(updated.class_id):
             await client.send(message)
         return updated.ends_at
+
+    async def _reopen_exam(self, exam_id: int, minutes: int) -> datetime:
+        reopened = await asyncio.to_thread(exam_session.reopen_exam, exam_id, minutes, self.clock())
+        await self.log(
+            Event.EXAM_REOPENED, exam_id=exam_id,
+            detail=f"+{minutes} dk, yeni bitiş: {reopened.ends_at.isoformat()}, "
+                   f"yeniden açılan kâğıt: {reopened.reopened_count}",
+        )
+        # Sınava girmemiş öğrencilerde send_exam_start EXAM_NOT_ACTIVE verir ve atlanır.
+        self._spawn(self._send_exam_start_to_class(reopened.class_id, exam_id))
+        return reopened.ends_at
 
     async def _stop_exam(self, exam_id: int) -> None:
         finished = await asyncio.to_thread(exam_session.stop_exam, exam_id, self.clock())

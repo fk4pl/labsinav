@@ -33,6 +33,7 @@ class Event:
     EXAM_STARTED = "exam_started"
     EXAM_STOPPED = "exam_stopped"
     EXAM_EXTENDED = "exam_extended"
+    EXAM_REOPENED = "exam_reopened"      # bitmiş sınav ek süreyle yeniden açıldı
     SUBMITTED = "submitted"
     AUTO_SUBMITTED = "auto_submitted"
     REJECTED_LATE = "rejected_late"

@@ -45,6 +45,8 @@ from shared.protocol import (
 )
 
 MAX_EXTEND_MINUTES = 600
+MAX_REOPEN_MINUTES = 60          # yeniden açarken verilebilecek en uzun ek süre
+REOPEN_WINDOW = timedelta(minutes=60)  # sınav bittikten en fazla bu kadar sonra yeniden açılabilir
 
 
 class ExamSessionError(Exception):
@@ -82,6 +84,14 @@ class FinishedExam:
     class_id: int
     reason: str  # "time_up" | "instructor_stopped"
     auto_submitted: list[AutoSubmitted]
+
+
+@dataclass(frozen=True)
+class ReopenedExam:
+    exam_id: int
+    class_id: int
+    ends_at: datetime
+    reopened_count: int  # yeniden açılan (otomatik gönderilmiş) kâğıt sayısı
 
 
 @dataclass(frozen=True)
@@ -132,6 +142,50 @@ def stop_exam(exam_id: int, now: datetime) -> FinishedExam:
         _check_running(exam, now)
         exam.ends_at = now  # gerçek bitiş saati kayıtlarda görünsün
         return _finish_exam(session, exam, "instructor_stopped", now)
+
+
+def reopen_exam(exam_id: int, minutes: int, now: datetime) -> ReopenedExam:
+    """Bitmiş sınavı ek süreyle yeniden açar.
+
+    Sadece otomatik gönderilen kâğıtlar (süre doldu veya eğitmen "Bitir" dedi; ikisinde de
+    auto_submitted=True) yeniden açılır, cevapları korunur. Öğrencinin kendisinin "Gönder" dediği
+    kâğıtlar (auto_submitted=False) gönderilmiş kalır. Sınava hiç girmemiş öğrenci alınmaz.
+    Sınav yeniden bitince kâğıtlar tekrar otomatik gönderilir ve puanlanır (elle verilen puanlar korunur).
+    """
+    if not 1 <= minutes <= MAX_REOPEN_MINUTES:
+        raise ExamSessionError(
+            ErrorCode.BAD_REQUEST, f"Ek süre 1 ile {MAX_REOPEN_MINUTES} dakika arasında olmalı."
+        )
+    with write_session() as session:
+        exam = _get_exam(session, exam_id)
+        _check_can_reopen(session, exam, now)
+        reopened = session.scalars(select(Submission).where(
+            Submission.exam_id == exam.id, Submission.status == "submitted",
+            Submission.auto_submitted.is_(True),
+        )).all()
+        for submission in reopened:
+            submission.status = "in_progress"
+            submission.submitted_at = None
+            submission.auto_submitted = False
+            submission.total_score = None  # sınav yeniden bitince tekrar puanlanır
+        exam.status = "running"
+        exam.reopened_at = now
+        exam.ends_at = now + timedelta(minutes=minutes)
+        return ReopenedExam(exam.id, exam.class_id, exam.ends_at, len(reopened))
+
+
+def _check_can_reopen(session: Session, exam: Exam, now: datetime) -> None:
+    if exam.status != "finished" or exam.ends_at is None:
+        raise ExamSessionError(ErrorCode.BAD_REQUEST, "Sadece bitmiş sınav yeniden açılabilir.")
+    if now - exam.ends_at > REOPEN_WINDOW:
+        raise ExamSessionError(
+            ErrorCode.BAD_REQUEST, "Sınav bitişinden en fazla 60 dakika sonra yeniden açılabilir."
+        )
+    other = session.scalar(select(Exam).where(Exam.status == "running", Exam.id != exam.id))
+    if other is not None:
+        raise ExamSessionError(
+            ErrorCode.BAD_REQUEST, f"Devam eden başka bir sınav var: {other.title}. Önce o bitmeli."
+        )
 
 
 def finish_expired_exams(now: datetime) -> list[FinishedExam]:
@@ -220,6 +274,8 @@ def find_active_exam_for_student(student_id: int, now: datetime) -> int | None:
         if exam is None:
             return None
         submission = _find_submission(session, exam.id, student_id)
+        if submission is None and exam.reopened_at is not None:
+            return None  # yeniden açılan sınava sadece önceden girmiş öğrenciler alınır
         if submission is not None and submission.status == "submitted":
             return None
         return exam.id
@@ -478,6 +534,10 @@ def _get_or_create_submission(
 ) -> Submission:
     submission = _find_submission(session, exam_id, student_id)
     if submission is None:
+        exam = session.get(Exam, exam_id)
+        if exam is not None and exam.reopened_at is not None:
+            # Yeniden açılan sınava hiç girmemiş öğrenci alınmaz (yeni kâğıt açılmaz).
+            raise ExamSessionError(ErrorCode.EXAM_NOT_ACTIVE, "Bu sınav için kâğıdınız yok.")
         submission = Submission(exam_id=exam_id, student_id=student_id, ip=ip, started_at=now)
         session.add(submission)
         session.flush()

@@ -134,7 +134,8 @@ code_questions(question_id PK, starter_code, expected_time_complexity, expected_
                input_generator, sizes_json, time_limit_ms, memory_limit_mb)        -- FİNAL
 test_cases(id, question_id, input, expected_output, is_hidden, order_index)         -- FİNAL
 exams(id, title, class_id, duration_minutes, status['draft'|'running'|'finished'],
-      started_at, ends_at, weight_tests, weight_complexity, created_by)
+      started_at, ends_at, weight_tests, weight_complexity, created_by,
+      reopened_at NULL)                                     -- doluysa: yeniden açıldı, sadece kâğıdı olan girer
 exam_questions(exam_id, question_id, points, order_index)
 submissions(id, exam_id, student_id, status['in_progress'|'submitted'], started_at,
             submitted_at, ip, auto_submitted, total_score)  UNIQUE(exam_id, student_id)
@@ -177,7 +178,7 @@ event_logs(id, at, event, username, exam_id, ip, detail)
 
 - `logs/events.log` — JSON Lines (her satır bir olay): `{at, event, username, exam_id, ip, detail}`
   Olaylar: `login`, `login_failed`, `exam_started`, `submitted`, `auto_submitted`, `rejected_late`,
-  `focus_lost`, `disconnected`, `duplicate_session`, `exam_stopped`, `exam_extended`, `registered`.
+  `focus_lost`, `disconnected`, `duplicate_session`, `exam_stopped`, `exam_extended`, `registered`, `exam_reopened`.
   (`save_answer` çok sık geldiği için loglanmaz; cevabın kendisi zaten `answers.updated_at` ile tutulur.)
 - Aynı olaylar `event_logs` tablosuna da yazılır (eğitmen arayüzünde filtrelenebilir liste için).
 

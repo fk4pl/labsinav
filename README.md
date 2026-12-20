@@ -185,6 +185,16 @@ Eğitmen bilgisayarı ve öğrenci bilgisayarları **aynı yerel ağda** (aynı 
 8. **Sonuçlar** sekmesinde puanlar, istatistikler ve soru analizi görülür; klasik sorularda elle puan verilebilir,
    sonuçlar Excel'e aktarılabilir. **Loglar** sekmesinde giriş, gönderim, pencereden çıkma gibi olaylar listelenir.
 
+**Öğrencinin kendi kaydı:** Öğrenciler sekmesinde sınıf seçilip **Kayıt kodu oluştur** denir (8 karakter,
+karışan harf/rakam yok). Öğrenci giriş ekranındaki **Kayıt ol** ile ad, soyad, numara, bu kod ve şifresini
+girer; kayıt olunca doğrudan giriş yapmış olur. **Kodu yenile** eski kodu geçersiz yapar, **Kaydı kapat**
+kodu siler. Aynı bilgisayardan art arda 5 yanlış kod girilirse 60 saniye beklenir.
+
+**Bitmiş sınavı yeniden açma:** Sınavlar sekmesinde bitmiş sınav seçilip **Yeniden aç (ek süre)** ile 1–60 dk
+verilir (bitişten en fazla 60 dk sonra, başka devam eden sınav yokken). Süre dolduğu veya eğitmen bitirdiği için
+otomatik gönderilen kâğıtlar cevaplarıyla açılır; kendisi gönderen öğrencilerin kâğıtları gönderilmiş kalır,
+sınava hiç girmemiş öğrenci alınmaz. Süre bitince kâğıtlar tekrar gönderilir ve puanlanır (elle verilen puanlar korunur).
+
 Öğrenci uygulaması son bağlandığı sunucuyu hatırlar: otomatik bulma başarısız olursa önce o adresi dener
 ve IP kutusuna hazır yazar.
 
