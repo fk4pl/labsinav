@@ -11,7 +11,7 @@ import secrets
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from server.db.models import SchoolClass, User
+from server.db.models import Exam, SchoolClass, User
 from server.db.session import get_session, write_session
 from server.services import auth
 from server.services.students import (
@@ -28,6 +28,7 @@ JOIN_CODE_LENGTH = 8
 MAX_NAME_PART = 70  # ad veya soyad tek başına
 ALREADY_REGISTERED = "Bu numara kayıtlı. Şifreni bilmiyorsan eğitmene başvur."
 WRONG_JOIN_CODE = "Sınıf kodu hatalı. Kodu eğitmeninden kontrol et."
+EXAM_RUNNING = "Sınav devam ederken kayıt yapılamaz. Eğitmene başvurun."
 
 
 class RegistrationError(Exception):
@@ -121,6 +122,10 @@ def register_student(first_name: str, last_name: str, student_no: str, join_code
         with write_session() as session:
             # Önce kod: kodu bilmeyen biri hangi numaraların kayıtlı olduğunu öğrenemesin.
             school_class = _class_for_code(session, join_code)
+            if _has_running_exam(session, school_class.id):
+                # Yeni öğrenci kayıt olup doğrudan devam eden sınava girmesin.
+                # (Eğitmenin "Öğrenci ekle"si ve kayıtlı öğrencinin geç girişi bu kuraldan etkilenmez.)
+                raise RegistrationError(EXAM_RUNNING)
             if _username_taken(session, student_no):
                 raise RegistrationError(ALREADY_REGISTERED)
             user = User(username=student_no, full_name=f"{first_name} {last_name}",
@@ -141,6 +146,12 @@ def _class_for_code(session, join_code: str) -> SchoolClass:
     if school_class is None:
         raise RegistrationError(WRONG_JOIN_CODE, wrong_code=True)
     return school_class
+
+
+def _has_running_exam(session, class_id: int) -> bool:
+    return session.scalar(
+        select(Exam.id).where(Exam.class_id == class_id, Exam.status == "running").limit(1)
+    ) is not None
 
 
 def _username_taken(session, username: str) -> bool:

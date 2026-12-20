@@ -12,19 +12,23 @@ from sqlalchemy.exc import IntegrityError
 from tests.qt_utils import qapp, qt_wait_until  # önce gelmeli (offscreen)
 
 from server.db import session as db_session  # noqa: E402
-from server.db.models import EventLog, SchoolClass, User  # noqa: E402
+from server.db.models import EventLog, Exam, SchoolClass, User  # noqa: E402
 from server.db.session import get_session, write_session  # noqa: E402
 from server.net.ws_server import MAX_WRONG_JOIN_CODES, WsServer  # noqa: E402
-from server.services import registration, students  # noqa: E402
+from server.services import exam_session, registration, students  # noqa: E402
 from server.services.auth import authenticate  # noqa: E402
 from server.services.registration import ALREADY_REGISTERED, RegistrationError  # noqa: E402
 from shared.protocol import RegisterRequest  # noqa: E402
 from student_app.net.client import ServerClient  # noqa: E402
 from student_app.ui.register_dialog import RegisterDialog  # noqa: E402
 from tests.test_ws_exam_flow import (  # noqa: E402,F401 — fixture'lar
+    DURATION,
+    T0,
     FakeClock,
     clock,
+    exam_id,
     grading_spy,
+    login,
     observer,
     open_client,
     recv,
@@ -303,3 +307,59 @@ def test_students_page_join_code_buttons(seeded_db, monkeypatch: pytest.MonkeyPa
     assert registration.get_join_code(page.current_class_id()) != current
     page.close_registration_button.click()
     assert registration.get_join_code(page.current_class_id()) is None
+
+
+# --- Sınav devam ederken kayıt ---
+
+
+def exam_class_id(exam_id: int) -> int:
+    with get_session() as session:
+        return session.get(Exam, exam_id).class_id
+
+
+def exam_class_code(exam_id: int) -> str:
+    return registration.generate_join_code(exam_class_id(exam_id))
+
+
+def test_register_rejected_while_exam_running(seeded_db, exam_id: int) -> None:
+    code = exam_class_code(exam_id)
+    exam_session.start_exam(exam_id, T0)
+    with pytest.raises(RegistrationError) as exc:
+        register(code)
+    assert exc.value.message == registration.EXAM_RUNNING and not exc.value.wrong_code
+    with get_session() as session:
+        assert session.scalar(select(User).where(User.username == NEW_NO)) is None
+
+
+def test_register_allowed_after_exam_finished(seeded_db, exam_id: int) -> None:
+    code = exam_class_code(exam_id)
+    exam_session.start_exam(exam_id, T0)
+    exam_session.stop_exam(exam_id, T0 + timedelta(minutes=5))
+    register(code)
+    assert authenticate(NEW_NO, PASSWORD) is not None
+
+
+def test_instructor_can_still_add_student_during_exam(seeded_db, exam_id: int) -> None:
+    exam_session.start_exam(exam_id, T0)
+    students.create_student(NEW_NO, "Deniz Kaya", exam_class_id(exam_id))
+    assert authenticate(NEW_NO, NEW_NO) is not None
+
+
+def test_ws_register_rejected_during_exam_but_late_student_joins(
+    server: WsServer, exam_id: int,
+) -> None:
+    code = exam_class_code(exam_id)
+    ends_at = server.start_exam(exam_id)
+    with open_client(server) as ws:
+        send(ws, "register", payload(code))
+        reply = recv(ws)
+    assert reply["payload"]["code"] == "REGISTER_REJECTED"
+    assert reply["payload"]["message"] == "Sınav devam ederken kayıt yapılamaz. Eğitmene başvurun."
+
+    with open_client(server) as ws:  # kayıtlı öğrenci geç geldi: sınava girer, süre değişmez
+        login(ws, "260101001")
+        start = recv(ws)
+    assert start["type"] == "exam_start"
+    assert start["payload"]["exam"]["id"] == exam_id
+    assert start["payload"]["ends_at"].replace("Z", "+00:00") == ends_at.isoformat()
+    assert ends_at == T0 + DURATION
