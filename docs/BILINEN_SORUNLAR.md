@@ -50,3 +50,22 @@ otomatik kayıt, gönderme, puanlama doğru: 4 doğru × 10 = 40/100). Aşağıd
   yoksa öğrenciler sunucuyu bulamaz.
 - Windows'ta C programına PowerShell/.NET ile stdin verilirse başa BOM eklenip `scanf` bozulabiliyor.
   Evaluator'da programı Python `subprocess` ile çalıştırıp girdiyi byte olarak vermek gerekiyor.
+
+## Final teslim notları (20 Aralık 2026)
+
+### 4. Linux'ta C kodu bellek ölçümü hatalı — BİLİNEN, düzeltilmedi
+- **Belirti:** Linux'ta eğitmen uygulaması C kodlarını değerlendirirken programlar "Bellek sınırı aşıldı"
+  (`memory_limit`) sayılıyor. Tam `pytest`'te 26 C testi bu yüzden başarısız.
+- **Neden:** Linux dalında tepe bellek `os.wait4` ile gelen `ru_maxrss` değerinden okunuyor
+  (`evaluator/runner.py`, `_run_posix`). Çocuk süreç büyük Python işleminden `fork` ile doğduğu için
+  `exec` öncesi bellek de bu değere giriyor ve sınırın %95'ine ulaşıyor.
+- **Etkisi:** Eğitmen uygulaması Windows için yazıldı (Windows'ta Job Object ile doğru ölçülüyor).
+  Linux dalı sadece "en iyi çaba"; laboratuvarda Windows kullanılmalı.
+
+### 5. Öğrenci penceresi bir kez tam ekrana geçmedi — tekrarlanamadı
+- Bir denemede sınav başladığında öğrenci penceresi tam ekrana (kiosk) geçmedi. Uygulama kapatılıp açılınca
+  düzeldi; sonraki denemelerde tekrarlanamadı. Labda görülürse öğrenci uygulamayı yeniden açmalı.
+
+### 6. İki ayrı bilgisayarla ağ denemesi — yapılmadı
+- Eğitmen ve öğrenci uygulaması sadece aynı bilgisayarda denendi. İki ayrı bilgisayarla aynı ağda deneme
+  yapılmadı (önce eğitmen bilgisayarında güvenlik duvarı kuralı eklenmeli).

@@ -185,6 +185,20 @@ Eğitmen bilgisayarı ve öğrenci bilgisayarları **aynı yerel ağda** (aynı 
 8. **Sonuçlar** sekmesinde puanlar, istatistikler ve soru analizi görülür; klasik sorularda elle puan verilebilir,
    sonuçlar Excel'e aktarılabilir. **Loglar** sekmesinde giriş, gönderim, pencereden çıkma gibi olaylar listelenir.
 
+**Final'de eklenenler (kısa özet):**
+- **Kayıt kodu ve öğrencinin kendi kaydı:** Öğrenciler sekmesinde sınıfa kayıt kodu verilir; öğrenci giriş
+  ekranındaki **Kayıt ol** ile bu kodla kendi hesabını açar. Sınıfta sınav devam ederken kayıt kapalıdır.
+- **Öğrenci şifre değiştirme ve çıkış:** Bekleme ekranında **Şifre değiştir** (mevcut, yeni, tekrar) ve
+  **Çıkış yap** vardır. Sınav sırasında ikisi de yapılamaz; çıkış teslimden sonraki ekranda da görünür.
+- **Hesap pasifleştirme:** Öğrenciler sekmesinde **Pasifleştir / Etkinleştir**. Pasif öğrenci giriş yapamaz,
+  geçmiş notları raporlarda kalır. Devam eden sınavı olan öğrenci pasifleştirilemez.
+- **Bitmiş sınavı yeniden açma:** Sınavlar sekmesinde **Yeniden aç (ek süre)**; bitişten en fazla 60 dk sonra,
+  sadece kâğıdı olan (sınava girmiş, kendisi göndermemiş) öğrenciler için.
+- **Yedekten geri yükleme:** Ayarlar → **Yedekten geri yükle…**; devam eden sınav ve bağlı öğrenci yokken,
+  önce mevcut veri tabanının otomatik yedeği alınır, sonra uygulama kapanır.
+- **Eğitmen şifre kurtarma:** `python -m scripts.reset_instructor` eğitmen uygulaması **KAPALIYKEN**,
+  Python kurulu eğitmen bilgisayarında proje klasöründen çalıştırılır.
+
 **Öğrencinin kendi kaydı:** Öğrenciler sekmesinde sınıf seçilip **Kayıt kodu oluştur** denir (8 karakter,
 karışan harf/rakam yok). Öğrenci giriş ekranındaki **Kayıt ol** ile ad, soyad, numara, bu kod ve şifresini
 girer; kayıt olunca doğrudan giriş yapmış olur. **Kodu yenile** eski kodu geçersiz yapar, **Kaydı kapat**
