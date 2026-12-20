@@ -166,11 +166,11 @@ class ClassicEditor(QWidget):
         self.answer_input = QLineEdit()
         self.answer_input.setPlaceholderText("Kabul edilen cevap yazıp Enter'a basın")
         self.answer_input.returnPressed.connect(self._add_from_input)
-        add_button = _button("Ekle", "secondary")
-        add_button.clicked.connect(self._add_from_input)
+        self.add_button = _button("Ekle", "secondary")
+        self.add_button.clicked.connect(self._add_from_input)
         input_row = QHBoxLayout()
         input_row.addWidget(self.answer_input, stretch=1)
-        input_row.addWidget(add_button)
+        input_row.addWidget(self.add_button)
 
         self.list_widget = QListWidget()
         self.list_widget.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked)
@@ -196,7 +196,8 @@ class ClassicEditor(QWidget):
 
     def _add_from_input(self) -> None:
         answer = self.answer_input.text().strip()
-        if answer and answer not in self.answers():
+        # answers() kutudaki yazıyı da içerir; onunla bakılırsa cevap kendisiyle çakışıp eklenmezdi.
+        if answer and answer not in self._listed_answers():
             self._add(answer)
         self.answer_input.clear()
 
@@ -204,9 +205,13 @@ class ClassicEditor(QWidget):
         for item in self.list_widget.selectedItems():
             self.list_widget.takeItem(self.list_widget.row(item))
 
+    def _listed_answers(self) -> list[str]:
+        """Sadece listedeki cevaplar (kutuda bekleyen yazı hariç)."""
+        return [self.list_widget.item(i).text() for i in range(self.list_widget.count())]
+
     def answers(self) -> list[str]:
         """Listedekiler + kutuda yazılı kalmış (Ekle'ye basılmamış) cevap."""
-        result = [self.list_widget.item(i).text() for i in range(self.list_widget.count())]
+        result = self._listed_answers()
         pending = self.answer_input.text().strip()
         if pending:
             result.append(pending)
